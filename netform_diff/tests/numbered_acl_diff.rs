@@ -3,13 +3,13 @@
 //! real IOS XE configs and exercise `diff_documents` end to end.
 
 use netform_dialects::iosxe::parse;
-use netform_diff::{Diff, Edit, NormalizeOptions, diff_documents};
+use netform_diff::{Diff, DiffOptions, Edit, diff_documents};
 
 fn diff(a: &str, b: &str) -> Diff {
     let left = parse(a);
     let right = parse(b);
-    // NormalizeOptions::default() uses the Ordered policy.
-    diff_documents(&left, &right, NormalizeOptions::default()).unwrap()
+    // DiffOptions::default() uses the Ordered policy.
+    diff_documents(&left, &right, DiffOptions::default()).unwrap()
 }
 
 fn edit_texts(diff: &Diff) -> Vec<String> {

@@ -117,12 +117,12 @@ impl OrderPolicyConfig {
 
 /// options controlling normalization and ordering semantics for diffing.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct NormalizeOptions {
+pub struct DiffOptions {
     pub steps: Vec<NormalizationStep>,
     pub order_policy: OrderPolicyConfig,
 }
 
-impl NormalizeOptions {
+impl DiffOptions {
     /// create options with an explicit ordered normalization step list.
     pub fn new(steps: Vec<NormalizationStep>) -> Self {
         Self {
@@ -141,6 +141,10 @@ impl NormalizeOptions {
         self.order_policy.policy_for_path(path)
     }
 }
+
+/// the former name of [`DiffOptions`].
+#[deprecated(note = "renamed to `DiffOptions`")]
+pub type NormalizeOptions = DiffOptions;
 
 /// one normalized line in the internal comparison view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -522,7 +526,7 @@ mod tests {
 
     #[test]
     fn normalize_options_new_sets_steps_and_default_policy() {
-        let opts = NormalizeOptions::new(vec![
+        let opts = DiffOptions::new(vec![
             NormalizationStep::IgnoreComments,
             NormalizationStep::TrimTrailingWhitespace,
         ]);

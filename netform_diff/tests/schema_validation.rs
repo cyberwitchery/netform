@@ -8,8 +8,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use netform_diff::{
-    NormalizationStep, NormalizeOptions, OrderPolicy, OrderPolicyConfig, build_plan,
-    diff_documents, finding_code,
+    DiffOptions, NormalizationStep, OrderPolicy, OrderPolicyConfig, build_plan, diff_documents,
+    finding_code,
 };
 use netform_ir::{Document, parse_generic};
 use serde_json::{Value, json};
@@ -195,7 +195,7 @@ fn has_type(instance: &Value, name: &Value) -> bool {
 fn validated_outputs(
     schemas: &Schemas,
     (a, b): (&Document, &Document),
-    options: NormalizeOptions,
+    options: DiffOptions,
     what: &str,
 ) -> (Value, Value) {
     let diff = diff_documents(a, b, options).unwrap_or_else(|err| panic!("{what}: {err}"));
@@ -238,11 +238,10 @@ fn every_fixture_diff_and_plan_validate_under_each_order_policy() {
             OrderPolicy::Unordered,
             OrderPolicy::KeyedStable,
         ] {
-            let options =
-                NormalizeOptions::new(steps.clone()).with_order_policy(OrderPolicyConfig {
-                    default,
-                    overrides: policy.overrides.clone(),
-                });
+            let options = DiffOptions::new(steps.clone()).with_order_policy(OrderPolicyConfig {
+                default,
+                overrides: policy.overrides.clone(),
+            });
             validated_outputs(
                 &schemas,
                 (&intended, &actual),
@@ -322,7 +321,7 @@ fn every_edit_action_and_finding_kind_validates() {
         let (diff, plan) = validated_outputs(
             &schemas,
             (&parse_generic(intended), &parse_generic(actual)),
-            NormalizeOptions::default(),
+            DiffOptions::default(),
             case,
         );
         seen.extend(tags(&diff["edits"], "type").map(|tag| format!("edit {tag}")));
@@ -368,7 +367,7 @@ fn every_edit_action_and_finding_kind_validates() {
     let (diff, _) = validated_outputs(
         &schemas,
         (&parse_generic(intended), &parse_generic(actual)),
-        NormalizeOptions::default(),
+        DiffOptions::default(),
         "replace",
     );
     let breaks: [fn(&mut Value); 5] = [

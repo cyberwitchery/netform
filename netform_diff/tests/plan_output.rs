@@ -1,5 +1,5 @@
 use netform_diff::{
-    Diff, DiffLine, Edit, EditAnchor, NormalizeOptions, PlanAction, PlanLineEditKind, build_plan,
+    Diff, DiffLine, DiffOptions, Edit, EditAnchor, PlanAction, PlanLineEditKind, build_plan,
     diff_documents,
 };
 use netform_ir::{Path, Span, parse_generic};
@@ -9,7 +9,7 @@ fn generates_line_edit_plan_for_single_line_replace() {
     let a = parse_generic("interface Ethernet1\n  description old\n");
     let b = parse_generic("interface Ethernet1\n  description new\n");
 
-    let diff = diff_documents(&a, &b, NormalizeOptions::default()).unwrap();
+    let diff = diff_documents(&a, &b, DiffOptions::default()).unwrap();
     let plan = build_plan(&diff);
 
     assert_eq!(plan.version, "v1");
@@ -35,7 +35,7 @@ fn generates_replace_block_plan_for_multi_line_replace() {
     let a = parse_generic("interface Ethernet1\n  description old\n  mtu 9000\n");
     let b = parse_generic("router bgp 65000\n  neighbor 10.0.0.1 remote-as 65001\n");
 
-    let diff = diff_documents(&a, &b, NormalizeOptions::default()).unwrap();
+    let diff = diff_documents(&a, &b, DiffOptions::default()).unwrap();
     let plan = build_plan(&diff);
 
     assert_eq!(

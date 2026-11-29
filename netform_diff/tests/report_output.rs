@@ -1,6 +1,4 @@
-use netform_diff::{
-    DEFAULT_CONTEXT_LINES, NormalizeOptions, diff_documents, format_markdown_report,
-};
+use netform_diff::{DEFAULT_CONTEXT_LINES, DiffOptions, diff_documents, format_markdown_report};
 use netform_ir::parse_generic;
 
 #[test]
@@ -8,7 +6,7 @@ fn markdown_report_mentions_keyed_replace() {
     let a = parse_generic("interface Ethernet1\n  description old\n");
     let b = parse_generic("interface Ethernet1\n  description new\n");
 
-    let diff = diff_documents(&a, &b, NormalizeOptions::default()).unwrap();
+    let diff = diff_documents(&a, &b, DiffOptions::default()).unwrap();
     let report = format_markdown_report(&diff, "left.cfg", "right.cfg", DEFAULT_CONTEXT_LINES);
 
     assert!(diff.has_changes);
@@ -80,7 +78,7 @@ fn markdown_report_renders_each_edit_kind() {
         let diff = diff_documents(
             &parse_generic(left),
             &parse_generic(right),
-            NormalizeOptions::default(),
+            DiffOptions::default(),
         )
         .unwrap();
         let report = format_markdown_report(&diff, "left.cfg", "right.cfg", DEFAULT_CONTEXT_LINES);

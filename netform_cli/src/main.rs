@@ -7,7 +7,7 @@ use clap::builder::TypedValueParser as _;
 use clap::{Parser, ValueEnum};
 use netform_dialects::DialectEntry;
 use netform_diff::{
-    ColorChoice, DEFAULT_CONTEXT_LINES, NormalizationStep, NormalizeOptions, OrderPolicy,
+    ColorChoice, DEFAULT_CONTEXT_LINES, DiffOptions, NormalizationStep, OrderPolicy,
     OrderPolicyConfig, OrderPolicyOverride, build_plan, diff_documents, format_markdown_report,
     format_unified_diff_with_color,
 };
@@ -206,7 +206,7 @@ fn main() {
         CliOrderPolicy::Unordered => OrderPolicy::Unordered,
         CliOrderPolicy::KeyedStable => OrderPolicy::KeyedStable,
     };
-    let options = NormalizeOptions::new(steps).with_order_policy(OrderPolicyConfig {
+    let options = DiffOptions::new(steps).with_order_policy(OrderPolicyConfig {
         default: policy,
         overrides: cli.policy_override,
     });

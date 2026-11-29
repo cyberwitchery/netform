@@ -2,15 +2,15 @@
 //! `--ignore-comments` drops all of it (see `junos_comment_region`).
 
 use netform_dialects::junos::parse;
-use netform_diff::{Diff, Edit, NormalizationStep, NormalizeOptions, diff_documents};
+use netform_diff::{Diff, DiffOptions, Edit, NormalizationStep, diff_documents};
 use netform_ir::Path;
 
-fn diff(a: &str, b: &str, options: NormalizeOptions) -> Diff {
+fn diff(a: &str, b: &str, options: DiffOptions) -> Diff {
     diff_documents(&parse(a), &parse(b), options).unwrap()
 }
 
-fn ignore_comments() -> NormalizeOptions {
-    NormalizeOptions::new(vec![NormalizationStep::IgnoreComments])
+fn ignore_comments() -> DiffOptions {
+    DiffOptions::new(vec![NormalizationStep::IgnoreComments])
 }
 
 fn edit_texts(diff: &Diff) -> Vec<String> {
@@ -72,7 +72,7 @@ interfaces {
 fn ignore_comments_drops_a_rewritten_comment_body() {
     let after = BEFORE.replace("ops@example.com", "noc@example.com");
 
-    assert!(diff(BEFORE, &after, NormalizeOptions::default()).has_changes);
+    assert!(diff(BEFORE, &after, DiffOptions::default()).has_changes);
     assert!(!diff(BEFORE, &after, ignore_comments()).has_changes);
 }
 
@@ -83,7 +83,7 @@ fn ignore_comments_drops_a_whole_added_comment() {
         "   patched to panel 3\n   and cabled 2026-08-10\n */\n",
     );
 
-    assert!(diff(BEFORE, &after, NormalizeOptions::default()).has_changes);
+    assert!(diff(BEFORE, &after, DiffOptions::default()).has_changes);
     assert!(!diff(BEFORE, &after, ignore_comments()).has_changes);
 }
 
@@ -107,8 +107,8 @@ fn an_inch_mark_in_comment_prose_does_not_hide_a_configuration_change() {
     let plain = BEFORE.replace("19\" cabinet", "19in cabinet");
     let changed = |cfg: &str| cfg.replace("host-name router-1", "host-name router-2");
 
-    let with_inch_mark = diff(BEFORE, &changed(BEFORE), NormalizeOptions::default());
-    let control = diff(&plain, &changed(&plain), NormalizeOptions::default());
+    let with_inch_mark = diff(BEFORE, &changed(BEFORE), DiffOptions::default());
+    let control = diff(&plain, &changed(&plain), DiffOptions::default());
 
     assert!(with_inch_mark.has_changes);
     assert_eq!(edit_texts(&with_inch_mark), edit_texts(&control));

@@ -8,13 +8,13 @@ that `config-diff` prints.
 ## usage
 
 ```rust
-use netform_diff::{DEFAULT_CONTEXT_LINES, NormalizeOptions, diff_documents, format_markdown_report};
+use netform_diff::{DEFAULT_CONTEXT_LINES, DiffOptions, diff_documents, format_markdown_report};
 use netform_ir::parse_generic;
 
 let before = parse_generic("interface Ethernet1\n  description old\n");
 let after = parse_generic("interface Ethernet1\n  description new\n");
 
-let diff = diff_documents(&before, &after, NormalizeOptions::default()).unwrap();
+let diff = diff_documents(&before, &after, DiffOptions::default()).unwrap();
 assert_eq!(diff.stats.replaces, 1);
 
 let report = format_markdown_report(&diff, "before.cfg", "after.cfg", DEFAULT_CONTEXT_LINES);
