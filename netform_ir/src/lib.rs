@@ -433,7 +433,22 @@ impl Dialect for GenericDialect {
 ///   that only that terminator closes
 /// - preserve all lines even when structure is uncertain
 pub fn parse_with_dialect<D: Dialect>(input: &str, dialect: &D) -> Document {
-    let mut doc = Document::new(DocumentMetadata {
+    let mut doc = Document::new(document_metadata(input, dialect));
+    let lines = collect_lines(
+        input,
+        dialect,
+        &mut doc.metadata.line_count,
+        &mut doc.metadata.parse_findings,
+    );
+    let partner = match_block_openers(&lines, dialect);
+    let opens_block = block_openings(&lines, &partner, dialect);
+    let is_terminator = terminators(&lines, &opens_block, dialect);
+    build_tree(&mut doc, lines, &partner, &opens_block, &is_terminator);
+    doc
+}
+
+fn document_metadata<D: Dialect>(input: &str, dialect: &D) -> DocumentMetadata {
+    DocumentMetadata {
         dialect_hint: dialect.dialect_hint(),
         original_bytes: input.len(),
         line_count: 0,
@@ -444,34 +459,35 @@ pub fn parse_with_dialect<D: Dialect>(input: &str, dialect: &D) -> Document {
             .iter()
             .map(|annotation| annotation.to_string())
             .collect(),
-    });
+    }
+}
 
-    let lines = collect_lines(
-        input,
-        dialect,
-        &mut doc.metadata.line_count,
-        &mut doc.metadata.parse_findings,
-    );
-    // (indent, block, closed only by its matching terminator)
-    let mut parent_stack: Vec<(usize, NodeId, bool)> = Vec::new();
-    let partner = match_block_openers(&lines, dialect);
-
-    // pre-compute the index of the next structural line for each position in a
-    // single reverse pass (O(n)), avoiding a per-line forward scan that would be
-    // O(n²) on large configs.
-    let mut next_structural: Vec<Option<usize>> = vec![None; lines.len()];
-    {
-        let mut last_structural: Option<usize> = None;
-        for i in (0..lines.len()).rev() {
-            next_structural[i] = last_structural;
-            if lines[i].is_structural() {
-                last_structural = Some(i);
-            }
+/// the index of the next structural line after each line, found in a single
+/// reverse pass (O(n)) instead of a per-line forward scan that would be O(n²)
+/// on large configs.
+fn next_structural_lines(lines: &[LineCandidate]) -> Vec<Option<usize>> {
+    let mut next_structural = vec![None; lines.len()];
+    let mut last_structural = None;
+    for i in (0..lines.len()).rev() {
+        next_structural[i] = last_structural;
+        if lines[i].is_structural() {
+            last_structural = Some(i);
         }
     }
+    next_structural
+}
 
-    // pre-compute block-opening decisions using the O(n) lookup table.
-    let opens_block: Vec<bool> = (0..lines.len())
+/// whether each line opens a block: a [`Dialect::block_opener`] line before
+/// its matching terminator, or a content line whose next structural line is
+/// more indented, or is a terminator at its indent that
+/// [`Dialect::empty_block`] pairs with it.
+fn block_openings<D: Dialect>(
+    lines: &[LineCandidate],
+    partner: &[Option<usize>],
+    dialect: &D,
+) -> Vec<bool> {
+    let next_structural = next_structural_lines(lines);
+    (0..lines.len())
         .map(|idx| {
             if let Some(partner) = partner[idx] {
                 return partner > idx;
@@ -487,17 +503,37 @@ pub fn parse_with_dialect<D: Dialect>(input: &str, dialect: &D) -> Document {
                             && dialect.empty_block(&line.raw, &next.raw))
                 })
         })
-        .collect();
+        .collect()
+}
 
-    // pre-compute terminator lines (see `block_terminator`); a line that
-    // itself opens a block is never one.
-    let is_terminator: Vec<bool> = (0..lines.len())
-        .map(|idx| {
-            lines[idx].trivia == TriviaKind::Content
-                && !opens_block[idx]
-                && dialect.block_terminator(&lines[idx].raw)
+/// whether each line is a [`Dialect::block_terminator`]; a line that itself
+/// opens a block is never one.
+fn terminators<D: Dialect>(
+    lines: &[LineCandidate],
+    opens_block: &[bool],
+    dialect: &D,
+) -> Vec<bool> {
+    lines
+        .iter()
+        .zip(opens_block)
+        .map(|(line, &opens)| {
+            line.trivia == TriviaKind::Content && !opens && dialect.block_terminator(&line.raw)
         })
-        .collect();
+        .collect()
+}
+
+/// place each line in the document, in order: a terminator becomes the footer
+/// of the block it closes, a line that opens a block becomes its header, and
+/// every other line goes under the innermost open block.
+fn build_tree(
+    doc: &mut Document,
+    lines: Vec<LineCandidate>,
+    partner: &[Option<usize>],
+    opens_block: &[bool],
+    is_terminator: &[bool],
+) {
+    // (indent, block, closed only by its matching terminator)
+    let mut parent_stack: Vec<(usize, NodeId, bool)> = Vec::new();
 
     for (idx, line) in lines.into_iter().enumerate() {
         if line.trivia == TriviaKind::Content && line.indent > 0 && parent_stack.is_empty() {
@@ -509,25 +545,8 @@ pub fn parse_with_dialect<D: Dialect>(input: &str, dialect: &D) -> Document {
             });
         }
 
-        // a matched terminator closes its opener's block; other structural lines close on a dedent.
-        let mut closed_block: Option<NodeId> = None;
-        if partner[idx].is_some_and(|opener| opener < idx) {
-            while let Some((_, parent_id, matched)) = parent_stack.pop() {
-                closed_block = Some(parent_id);
-                if matched {
-                    break;
-                }
-            }
-        } else if line.is_structural() {
-            while let Some((parent_indent, parent_id, matched)) = parent_stack.last().copied() {
-                if !matched && line.indent <= parent_indent {
-                    closed_block = Some(parent_id);
-                    parent_stack.pop();
-                } else {
-                    break;
-                }
-            }
-        }
+        let closes_opener = partner[idx].is_some_and(|opener| opener < idx);
+        let closed_block = close_blocks(&mut parent_stack, &line, closes_opener);
 
         // attach the terminator as the closed block's footer; the renderer
         // emits the footer after the children, preserving the round trip.
@@ -549,15 +568,43 @@ pub fn parse_with_dialect<D: Dialect>(input: &str, dialect: &D) -> Document {
                 footer: None,
             });
             let id = doc.insert_node(block);
-            attach_node(&mut doc, &parent_stack, id);
+            attach_node(doc, &parent_stack, id);
             parent_stack.push((indent, id, partner[idx].is_some()));
         } else {
             let id = doc.insert_node(Node::Line(line.into_line_node()));
-            attach_node(&mut doc, &parent_stack, id);
+            attach_node(doc, &parent_stack, id);
         }
     }
+}
 
-    doc
+/// pop the blocks `line` closes and return the outermost of them. a matched
+/// terminator closes its opener's block and every block open inside it; any
+/// other structural line closes the indentation-placed blocks it does not
+/// indent past.
+fn close_blocks(
+    parent_stack: &mut Vec<(usize, NodeId, bool)>,
+    line: &LineCandidate,
+    closes_opener: bool,
+) -> Option<NodeId> {
+    let mut closed_block = None;
+    if closes_opener {
+        while let Some((_, parent_id, matched)) = parent_stack.pop() {
+            closed_block = Some(parent_id);
+            if matched {
+                break;
+            }
+        }
+    } else if line.is_structural() {
+        while let Some((parent_indent, parent_id, matched)) = parent_stack.last().copied() {
+            if !matched && line.indent <= parent_indent {
+                closed_block = Some(parent_id);
+                parent_stack.pop();
+            } else {
+                break;
+            }
+        }
+    }
+    closed_block
 }
 
 /// keyword nesting deeper than this is malformed, and its openers are placed by indentation.
