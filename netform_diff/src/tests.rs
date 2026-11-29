@@ -5,9 +5,9 @@ use netform_dialects::junos::parse as parse_junos;
 use netform_ir::{Path, Span, parse_generic};
 
 use super::{
-    Diff, DiffLine, Edit, EditAnchor, FindingLevel, NormalizationStep, NormalizeOptions,
-    OrderPolicy, OrderPolicyConfig, OrderPolicyOverride, PlanAction, PlanLineEditKind,
-    build_comparison_view, build_plan, diff_documents, format_markdown_report, format_unified_diff,
+    Diff, DiffLine, DiffOptions, Edit, EditAnchor, FindingLevel, NormalizationStep, OrderPolicy,
+    OrderPolicyConfig, OrderPolicyOverride, PlanAction, PlanLineEditKind, build_comparison_view,
+    build_plan, diff_documents, format_markdown_report, format_unified_diff,
 };
 
 #[test]
@@ -18,7 +18,7 @@ fn ignores_comments_when_configured() {
     let diff = diff_documents(
         &a,
         &b,
-        NormalizeOptions::new(vec![NormalizationStep::IgnoreComments]),
+        DiffOptions::new(vec![NormalizationStep::IgnoreComments]),
     )
     .unwrap();
 
@@ -29,7 +29,7 @@ fn ignores_comments_when_configured() {
 fn records_applied_normalization_steps() {
     let a = parse_generic("line  a\n");
     let b = parse_generic("line a\n");
-    let options = NormalizeOptions::new(vec![NormalizationStep::CollapseInternalWhitespace]);
+    let options = DiffOptions::new(vec![NormalizationStep::CollapseInternalWhitespace]);
 
     let diff = diff_documents(&a, &b, options).unwrap();
     assert_eq!(
@@ -42,7 +42,7 @@ fn records_applied_normalization_steps() {
 fn collapse_internal_whitespace_ignores_single_tab_separator() {
     let a = parse_generic("interface\tGi0/1\n");
     let b = parse_generic("interface Gi0/1\n");
-    let options = NormalizeOptions::new(vec![NormalizationStep::CollapseInternalWhitespace]);
+    let options = DiffOptions::new(vec![NormalizationStep::CollapseInternalWhitespace]);
 
     let diff = diff_documents(&a, &b, options).unwrap();
     assert!(!diff.has_changes);
@@ -54,7 +54,7 @@ fn block_aware_diff_only_reports_changed_children() {
     let a = parse_generic("interface Ethernet1\n  description old\n  mtu 9000\n");
     let b = parse_generic("interface Ethernet1\n  description new\n  mtu 9000\n");
 
-    let diff = diff_documents(&a, &b, NormalizeOptions::default()).unwrap();
+    let diff = diff_documents(&a, &b, DiffOptions::default()).unwrap();
     assert_eq!(diff.edits.len(), 1);
 
     match &diff.edits[0] {
@@ -77,7 +77,7 @@ fn ambiguous_duplicate_lines_create_findings() {
     let a = parse_generic("line\nline\nline\n");
     let b = parse_generic("line\nline\nline\n");
 
-    let diff = diff_documents(&a, &b, NormalizeOptions::default()).unwrap();
+    let diff = diff_documents(&a, &b, DiffOptions::default()).unwrap();
     assert!(!diff.has_changes);
     let [finding] = &diff.findings[..] else {
         panic!("expected one finding, got {:?}", diff.findings);
@@ -97,7 +97,7 @@ fn fallback_alignment_emits_finding() {
     let a = parse_generic("interface Ethernet1\n  description one\n");
     let b = parse_generic("router bgp 65000\n  neighbor 10.0.0.1 remote-as 65001\n");
 
-    let diff = diff_documents(&a, &b, NormalizeOptions::default()).unwrap();
+    let diff = diff_documents(&a, &b, DiffOptions::default()).unwrap();
     let unreliable = diff
         .findings
         .iter()
@@ -142,7 +142,7 @@ fn lines_past_the_nesting_limit_are_flagged_and_count_as_changes_when_they_diffe
         };
         with_policy(OrderPolicy::Unordered, vec![alpha])
     };
-    let ignore_comments = || NormalizeOptions::new(vec![NormalizationStep::IgnoreComments]);
+    let ignore_comments = || DiffOptions::new(vec![NormalizationStep::IgnoreComments]);
     let cut_126 = || vec![Path(vec![0; 127]), Path([vec![0; 126], vec![1]].concat())];
     let second_126 = || Path([vec![0; 126], vec![1]].concat());
     let emptied_same: (&[&str], &[&str]) =
@@ -481,7 +481,7 @@ fn the_plan_reports_a_block_whose_lines_past_the_nesting_limit_differ() {
     for (left, right, plan_paths, levels) in cases {
         let a = parse_generic(&nested(126, left));
         let b = parse_generic(&nested(126, right));
-        let diff = diff_documents(&a, &b, NormalizeOptions::default()).unwrap();
+        let diff = diff_documents(&a, &b, DiffOptions::default()).unwrap();
         let plan = build_plan(&diff);
         let case = format!("{left:?} -> {right:?}");
         let diff_levels = diff
@@ -587,7 +587,7 @@ fn an_empty_block_past_the_nesting_limit_differs_from_its_text_on_one_line() {
     ];
 
     for (a, b) in cases {
-        let diff = diff_documents(&a, &b, NormalizeOptions::default()).unwrap();
+        let diff = diff_documents(&a, &b, DiffOptions::default()).unwrap();
         assert_eq!(
             (diff.has_changes, unreliable_regions(&diff)),
             (true, vec![Path(vec![0; 127])]),
@@ -609,7 +609,7 @@ fn a_cycle_past_the_nesting_limit_does_not_hang_the_diff() {
     }
     assert!(doc.add_child(chain[128], chain[127]));
 
-    let diff = diff_documents(&doc, &doc, NormalizeOptions::default()).unwrap();
+    let diff = diff_documents(&doc, &doc, DiffOptions::default()).unwrap();
     assert_eq!(
         (diff.has_changes, unreliable_regions(&diff)),
         (false, vec![Path(vec![0; 127])])
@@ -621,7 +621,7 @@ fn parse_uncertainty_is_exposed_as_finding() {
     let a = parse_generic("  orphan-line\n");
     let b = parse_generic("  orphan-line\n");
 
-    let diff = diff_documents(&a, &b, NormalizeOptions::default()).unwrap();
+    let diff = diff_documents(&a, &b, DiffOptions::default()).unwrap();
     assert!(
         diff.findings
             .iter()
@@ -793,7 +793,7 @@ fn build_plan_mixed_edit_types_group_under_same_context() {
 #[test]
 fn receives_key_hints_from_dialect_documents() {
     let doc = parse_iosxe("interface Ethernet1\n  description uplink\n");
-    let view = build_comparison_view(&doc, &NormalizeOptions::default());
+    let view = build_comparison_view(&doc, &DiffOptions::default());
     let first = view.lines.first().expect("first comparison line");
     assert_eq!(first.key_hint.as_deref(), Some("interface:Ethernet1"));
 }
@@ -808,7 +808,7 @@ fn emits_finding_for_ambiguous_extracted_stanza_keys() {
     let diff = diff_documents(
         &a,
         &b,
-        NormalizeOptions::default().with_order_policy(OrderPolicyConfig {
+        DiffOptions::default().with_order_policy(OrderPolicyConfig {
             default: OrderPolicy::KeyedStable,
             overrides: Vec::new(),
         }),
@@ -831,7 +831,7 @@ fn reordered_block_children_only_changed_under_ordered_policy() {
     let b = parse_generic("interface Ethernet1\n  no shutdown\n  description uplink\n  mtu 9000\n");
 
     let opts = |policy| {
-        NormalizeOptions::default().with_order_policy(OrderPolicyConfig {
+        DiffOptions::default().with_order_policy(OrderPolicyConfig {
             default: policy,
             overrides: Vec::new(),
         })
@@ -872,7 +872,7 @@ fn fortios_set_value_change_is_a_replace_unless_unordered() {
     ];
 
     for (options, expected) in [
-        (NormalizeOptions::default(), &replace),
+        (DiffOptions::default(), &replace),
         (with_policy(OrderPolicy::Ordered, Vec::new()), &replace),
         (with_policy(OrderPolicy::KeyedStable, Vec::new()), &replace),
         (
@@ -893,7 +893,7 @@ fn junos_set_value_change_reported_under_default_policy() {
     let a = parse_junos("set system host-name edge-1\n");
     let b = parse_junos("set system host-name edge-2\n");
 
-    let diff = diff_documents(&a, &b, NormalizeOptions::default()).unwrap();
+    let diff = diff_documents(&a, &b, DiffOptions::default()).unwrap();
     assert!(diff.has_changes);
 
     let [
@@ -950,7 +950,7 @@ fn fortios_block_footer_participates_in_comparison_and_diff() {
     // the block header, at path [block, children_len]) and takes part in diffs.
     let closed = parse_fortios("config system global\n    set hostname \"x\"\nend\n");
 
-    let view = build_comparison_view(&closed, &NormalizeOptions::default());
+    let view = build_comparison_view(&closed, &DiffOptions::default());
     let footer = view.lines.last().expect("comparison view is non-empty");
     assert_eq!(footer.normalized, "end");
     // footer path is [config-block-index, children_len] == [0, 1].
@@ -958,7 +958,7 @@ fn fortios_block_footer_participates_in_comparison_and_diff() {
 
     // dropping the `end` (leaving the block open) is a real, detected change.
     let open = parse_fortios("config system global\n    set hostname \"x\"\n");
-    let diff = diff_documents(&closed, &open, NormalizeOptions::default()).unwrap();
+    let diff = diff_documents(&closed, &open, DiffOptions::default()).unwrap();
     assert!(
         diff.has_changes,
         "the footer terminator should participate in the diff",
@@ -979,8 +979,8 @@ fn fortios_block_footer_participates_in_comparison_and_diff() {
     );
 }
 
-fn with_policy(policy: OrderPolicy, overrides: Vec<OrderPolicyOverride>) -> NormalizeOptions {
-    NormalizeOptions::default().with_order_policy(OrderPolicyConfig {
+fn with_policy(policy: OrderPolicy, overrides: Vec<OrderPolicyOverride>) -> DiffOptions {
+    DiffOptions::default().with_order_policy(OrderPolicyConfig {
         default: policy,
         overrides,
     })

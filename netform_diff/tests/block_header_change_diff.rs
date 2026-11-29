@@ -6,7 +6,7 @@
 //! family) key on their instance id.  every case below differs only in the
 //! header line.
 
-use netform_diff::{Diff, Edit, NormalizeOptions, diff_documents};
+use netform_diff::{Diff, DiffOptions, Edit, diff_documents};
 
 fn edit_texts(diff: &Diff) -> Vec<String> {
     let mut out = Vec::new();
@@ -88,7 +88,7 @@ fn a_header_only_change_is_one_replace_of_the_header() {
     for &(name, parse, before, after, body, collides) in cases {
         let left = parse(&format!("{before}{body}"));
         let right = parse(&format!("{after}{body}"));
-        let diff = diff_documents(&left, &right, NormalizeOptions::default()).unwrap();
+        let diff = diff_documents(&left, &right, DiffOptions::default()).unwrap();
 
         let texts = edit_texts(&diff);
         if collides {

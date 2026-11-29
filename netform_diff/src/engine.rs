@@ -2,8 +2,8 @@ use std::collections::{HashMap, VecDeque};
 
 use crate::flatten::MAX_NESTING_DEPTH;
 use crate::model::{
-    ComparisonLine, ComparisonView, DiffError, DiffLine, DiffStats, Edit, EditAnchor,
-    NormalizeOptions, OrderPolicy,
+    ComparisonLine, ComparisonView, DiffError, DiffLine, DiffOptions, DiffStats, Edit, EditAnchor,
+    OrderPolicy,
 };
 
 /// the path length of a block header whose children `flatten` leaves out.
@@ -41,7 +41,7 @@ struct Notes {
 pub(crate) fn diff_views(
     a: &ComparisonView,
     b: &ComparisonView,
-    options: &NormalizeOptions,
+    options: &DiffOptions,
 ) -> Result<DiffComputation, DiffError> {
     let mut edits = Vec::new();
     let mut notes = Notes::default();
@@ -79,7 +79,7 @@ pub(crate) fn diff_views(
 fn diff_unordered_root(
     a_lines: &[ComparisonLine],
     b_lines: &[ComparisonLine],
-    options: &NormalizeOptions,
+    options: &DiffOptions,
     budget: &mut usize,
     edits: &mut Vec<Edit>,
     notes: &mut Notes,
@@ -152,7 +152,7 @@ fn diff_segment_level(
     a_lines: &[ComparisonLine],
     b_lines: &[ComparisonLine],
     level_path: &netform_ir::Path,
-    options: &NormalizeOptions,
+    options: &DiffOptions,
     budget: &mut usize,
     edits: &mut Vec<Edit>,
     notes: &mut Notes,
@@ -265,7 +265,7 @@ fn align_segments(
     a: &[Segment],
     b: &[Segment],
     policy: OrderPolicy,
-    options: &NormalizeOptions,
+    options: &DiffOptions,
     budget: &mut usize,
 ) -> Result<Vec<Op>, DiffError> {
     let keys = |segments: &[Segment]| {
@@ -316,7 +316,7 @@ fn prefer_shared_lines(
     a: &[Segment],
     b: &[Segment],
     myers: Vec<(usize, usize)>,
-    options: &NormalizeOptions,
+    options: &DiffOptions,
     budget: &mut usize,
 ) -> Vec<(usize, usize)> {
     let (deletes, inserts) = (a.len() - myers.len(), b.len() - myers.len());
@@ -456,7 +456,7 @@ impl<'a> Weighed<'a> {
 fn shared_lines(
     left: &Weighed,
     right: &Weighed,
-    options: &NormalizeOptions,
+    options: &DiffOptions,
     budget: &mut usize,
 ) -> Option<usize> {
     let (left_header, right_header) = (&left.segment.lines[0], &right.segment.lines[0]);
@@ -620,7 +620,7 @@ fn ops_from_pairs(a_len: usize, b_len: usize, pairs: &[(usize, usize)]) -> Vec<O
 fn diff_matched_segment(
     left: &Segment,
     right: &Segment,
-    options: &NormalizeOptions,
+    options: &DiffOptions,
     budget: &mut usize,
     edits: &mut Vec<Edit>,
     notes: &mut Notes,
@@ -664,7 +664,7 @@ fn anchor_child_inserts(
 fn diff_matched_contents(
     left: &Segment,
     right: &Segment,
-    options: &NormalizeOptions,
+    options: &DiffOptions,
     budget: &mut usize,
     edits: &mut Vec<Edit>,
     notes: &mut Notes,
@@ -732,7 +732,7 @@ fn diff_sibling_multiset(
     deleted: Vec<Segment>,
     inserted: Vec<Segment>,
     policy: OrderPolicy,
-    options: &NormalizeOptions,
+    options: &DiffOptions,
     budget: &mut usize,
     edits: &mut Vec<Edit>,
     notes: &mut Notes,
@@ -971,7 +971,7 @@ fn flush_policy(
     level_policy: OrderPolicy,
     deleted: &[Segment],
     inserted: &[Segment],
-    options: &NormalizeOptions,
+    options: &DiffOptions,
 ) -> OrderPolicy {
     if level_policy != OrderPolicy::Ordered {
         return level_policy;
@@ -994,7 +994,7 @@ fn flush_replaced_segments(
     inserted: &mut Vec<Segment>,
     runs: &mut Vec<(usize, usize)>,
     policy: OrderPolicy,
-    options: &NormalizeOptions,
+    options: &DiffOptions,
     budget: &mut usize,
     edits: &mut Vec<Edit>,
     notes: &mut Notes,
@@ -1485,8 +1485,8 @@ mod tests {
         ComparisonView { lines }
     }
 
-    fn default_options() -> NormalizeOptions {
-        NormalizeOptions::default()
+    fn default_options() -> DiffOptions {
+        DiffOptions::default()
     }
 
     fn assert_only_class_map_header_replace(edits: &[Edit]) {
@@ -1765,7 +1765,7 @@ mod tests {
             0,
         );
         for (unordered, shared, units) in [(None, 2, 8), (Some(0), 3, 6), (Some(1), 2, 8)] {
-            let options = NormalizeOptions::default().with_order_policy(OrderPolicyConfig {
+            let options = DiffOptions::default().with_order_policy(OrderPolicyConfig {
                 default: OrderPolicy::Ordered,
                 overrides: unordered
                     .map(|block| OrderPolicyOverride {
@@ -2118,7 +2118,7 @@ mod tests {
         ]);
 
         let unordered_at = |prefix: Vec<usize>| {
-            NormalizeOptions::default().with_order_policy(OrderPolicyConfig {
+            DiffOptions::default().with_order_policy(OrderPolicyConfig {
                 default: OrderPolicy::Ordered,
                 overrides: vec![OrderPolicyOverride {
                     context_prefix: prefix,
@@ -2158,8 +2158,8 @@ mod tests {
         );
     }
 
-    fn default_policy(policy: OrderPolicy) -> NormalizeOptions {
-        NormalizeOptions::default().with_order_policy(OrderPolicyConfig {
+    fn default_policy(policy: OrderPolicy) -> DiffOptions {
+        DiffOptions::default().with_order_policy(OrderPolicyConfig {
             default: policy,
             overrides: Vec::new(),
         })
@@ -2338,7 +2338,7 @@ mod tests {
     #[test]
     fn root_level_segment_override_governs_the_fallback_flush() {
         let (a, b) = renamed_block_with_reordered_children();
-        let options = NormalizeOptions::default().with_order_policy(OrderPolicyConfig {
+        let options = DiffOptions::default().with_order_policy(OrderPolicyConfig {
             default: OrderPolicy::Ordered,
             overrides: vec![OrderPolicyOverride {
                 context_prefix: vec![0],
@@ -2561,7 +2561,7 @@ mod tests {
             let silent = diff_views(&a, &b, &default_policy(policy)).unwrap();
             assert!(silent.edits.is_empty(), "{policy:?}: {:?}", silent.edits);
 
-            let options = NormalizeOptions::default().with_order_policy(OrderPolicyConfig {
+            let options = DiffOptions::default().with_order_policy(OrderPolicyConfig {
                 default: policy,
                 overrides: vec![OrderPolicyOverride {
                     context_prefix: vec![0, 0],
@@ -2750,7 +2750,7 @@ mod tests {
         let dst = ("        set dstintf port2", 202);
         let a = policy("    edit \"1\"", src, dst);
         let b = policy("    edit 1", dst, src);
-        let options = NormalizeOptions::default().with_order_policy(OrderPolicyConfig {
+        let options = DiffOptions::default().with_order_policy(OrderPolicyConfig {
             default: OrderPolicy::KeyedStable,
             overrides: vec![OrderPolicyOverride {
                 context_prefix: vec![0, 0],
@@ -2842,7 +2842,7 @@ mod tests {
         let a = routes_after_hostname(ROUTE_1, ROUTE_2);
         let b = routes_after_hostname(ROUTE_2, ROUTE_1);
         let root_override = |default: OrderPolicy, policy: OrderPolicy| {
-            NormalizeOptions::default().with_order_policy(OrderPolicyConfig {
+            DiffOptions::default().with_order_policy(OrderPolicyConfig {
                 default,
                 overrides: vec![OrderPolicyOverride {
                     context_prefix: Vec::new(),

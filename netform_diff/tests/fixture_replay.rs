@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use netform_diff::{NormalizationStep, NormalizeOptions, OrderPolicyConfig, diff_documents};
+use netform_diff::{DiffOptions, NormalizationStep, OrderPolicyConfig, diff_documents};
 use serde_json::Value;
 
 #[derive(serde::Deserialize)]
@@ -45,8 +45,8 @@ fn every_fixture_replays_to_its_expected_diff() {
         let parse = netform_dialects::find(&fixture.dialect)
             .unwrap_or_else(|| panic!("{}: unknown dialect {}", fixture.name, fixture.dialect))
             .parse;
-        let options = NormalizeOptions::new(fixture.normalization_steps)
-            .with_order_policy(fixture.order_policy);
+        let options =
+            DiffOptions::new(fixture.normalization_steps).with_order_policy(fixture.order_policy);
         let diff = diff_documents(&parse(&fixture.intended), &parse(&fixture.actual), options)
             .unwrap_or_else(|err| panic!("{}: {err}", fixture.name));
 

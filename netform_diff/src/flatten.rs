@@ -4,7 +4,7 @@ use netform_ir::{BlockNode, Document, LineNode, Node, NodeId, Path, TriviaKind};
 use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::model::{
-    ComparisonLine, ComparisonView, KeyKind, NormalizeOptions, OrderPolicy, derive_content_key,
+    ComparisonLine, ComparisonView, DiffOptions, KeyKind, OrderPolicy, derive_content_key,
     derive_occurrence_key,
 };
 use crate::normalize::normalize_for_compare;
@@ -57,7 +57,7 @@ impl KeyAllocator<'_> {
 /// build a flattened comparison view from a parsed document.
 ///
 /// lines nested under more than `MAX_NESTING_DEPTH - 1` blocks are left out.
-pub fn build_comparison_view(doc: &Document, options: &NormalizeOptions) -> ComparisonView {
+pub fn build_comparison_view(doc: &Document, options: &DiffOptions) -> ComparisonView {
     let (view, cuts) = flatten_document(doc, options);
     without_hidden(view, &cuts)
 }
@@ -69,7 +69,7 @@ pub fn build_comparison_view(doc: &Document, options: &NormalizeOptions) -> Comp
 /// out, so the engine pairs and compares those blocks on them too.
 pub(crate) fn flatten_document(
     doc: &Document,
-    options: &NormalizeOptions,
+    options: &DiffOptions,
 ) -> (ComparisonView, Vec<Cut>) {
     let mut out = Flattened::default();
     let mut keys = KeyAllocator {
@@ -151,7 +151,7 @@ fn flatten_node(
     path: &mut Vec<usize>,
     out: &mut Flattened,
     keys: &mut KeyAllocator<'_>,
-    options: &NormalizeOptions,
+    options: &DiffOptions,
 ) {
     let Some(node) = doc.node(node_id) else {
         return;
@@ -264,7 +264,7 @@ fn hidden_hash<'d>(
     doc: &'d Document,
     root: NodeId,
     path: &[usize],
-    options: &NormalizeOptions,
+    options: &DiffOptions,
 ) -> Option<u128> {
     struct Level<'d> {
         block: NodeId,
@@ -453,8 +453,8 @@ mod tests {
     use crate::NormalizationStep;
     use netform_ir::{BlockNode, Document, LineNode, Node, Span, TriviaKind, parse_generic};
 
-    fn default_opts() -> NormalizeOptions {
-        NormalizeOptions::default()
+    fn default_opts() -> DiffOptions {
+        DiffOptions::default()
     }
 
     fn dummy_span(line: usize) -> Span {
@@ -516,7 +516,7 @@ mod tests {
     #[test]
     fn comment_lines_dropped_with_ignore_comments() {
         let doc = parse_generic("! a comment\nhostname foo\n# another\n");
-        let opts = NormalizeOptions::new(vec![NormalizationStep::IgnoreComments]);
+        let opts = DiffOptions::new(vec![NormalizationStep::IgnoreComments]);
         let view = build_comparison_view(&doc, &opts);
 
         assert_eq!(view.lines.len(), 1);
@@ -526,7 +526,7 @@ mod tests {
     #[test]
     fn blank_lines_dropped_with_ignore_blank_lines() {
         let doc = parse_generic("line a\n\nline b\n");
-        let opts = NormalizeOptions::new(vec![NormalizationStep::IgnoreBlankLines]);
+        let opts = DiffOptions::new(vec![NormalizationStep::IgnoreBlankLines]);
         let view = build_comparison_view(&doc, &opts);
 
         assert_eq!(view.lines.len(), 2);
@@ -671,7 +671,7 @@ mod tests {
         let plain = build_comparison_view(&doc_a, &default_opts());
         let collapsed = build_comparison_view(
             &doc_b,
-            &NormalizeOptions::new(vec![NormalizationStep::CollapseInternalWhitespace]),
+            &DiffOptions::new(vec![NormalizationStep::CollapseInternalWhitespace]),
         );
 
         assert_eq!(plain.lines[0].normalized, "line  a");
@@ -872,7 +872,7 @@ mod tests {
     #[test]
     fn block_with_only_comment_children_ignored_leaves_header() {
         let doc = parse_generic("parent\n  ! comment one\n  # comment two\n");
-        let opts = NormalizeOptions::new(vec![NormalizationStep::IgnoreComments]);
+        let opts = DiffOptions::new(vec![NormalizationStep::IgnoreComments]);
         let view = build_comparison_view(&doc, &opts);
 
         // comments are filtered out; only the header remains.
@@ -892,7 +892,7 @@ mod tests {
             ("! first\n# second\n", vec![IgnoreComments], vec![]),
         ] {
             let doc = parse_generic(input);
-            let view = build_comparison_view(&doc, &NormalizeOptions::new(steps.clone()));
+            let view = build_comparison_view(&doc, &DiffOptions::new(steps.clone()));
             let trivia: Vec<TriviaKind> = view.lines.iter().map(|l| l.trivia).collect();
             assert_eq!(trivia, expected, "{input:?} with {steps:?}");
         }
@@ -1078,7 +1078,7 @@ mod tests {
             "motd \"two  spaces\"\nhostname r1\ndisabled: hostname r1\n",
             &Marked,
         );
-        let options = NormalizeOptions::new(vec![NormalizationStep::CollapseInternalWhitespace]);
+        let options = DiffOptions::new(vec![NormalizationStep::CollapseInternalWhitespace]);
         let view = build_comparison_view(&doc, &options);
 
         assert_eq!(view.lines[0].normalized, "motd \"two  spaces\"");

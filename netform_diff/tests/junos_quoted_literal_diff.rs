@@ -4,22 +4,22 @@
 
 use netform_dialects::junos::parse;
 use netform_diff::{
-    Diff, Edit, NormalizationStep, NormalizeOptions, OrderPolicy, OrderPolicyConfig,
-    diff_documents, finding_code,
+    Diff, DiffOptions, Edit, NormalizationStep, OrderPolicy, OrderPolicyConfig, diff_documents,
+    finding_code,
 };
 use netform_ir::Path;
 
-fn diff(a: &str, b: &str, options: NormalizeOptions) -> Diff {
+fn diff(a: &str, b: &str, options: DiffOptions) -> Diff {
     diff_documents(&parse(a), &parse(b), options).unwrap()
 }
 
-fn keyed_stable() -> NormalizeOptions {
-    NormalizeOptions {
+fn keyed_stable() -> DiffOptions {
+    DiffOptions {
         order_policy: OrderPolicyConfig {
             default: OrderPolicy::KeyedStable,
             overrides: Vec::new(),
         },
-        ..NormalizeOptions::default()
+        ..DiffOptions::default()
     }
 }
 
@@ -173,7 +173,7 @@ interfaces {
 
 #[test]
 fn normalization_never_masks_a_change_inside_a_quoted_value() {
-    let options = NormalizeOptions::new(vec![
+    let options = DiffOptions::new(vec![
         NormalizationStep::NormalizeLeadingWhitespace,
         NormalizationStep::CollapseInternalWhitespace,
         NormalizationStep::TrimTrailingWhitespace,
@@ -227,7 +227,7 @@ fn a_hash_line_inside_a_quoted_value_survives_ignore_comments() {
     let before = "system {\n    login {\n        announcement \"Authorized use only\n## contact ops@example.com\n\";\n    }\n}\n";
     let after = before.replace("ops@example.com", "noc@example.com");
 
-    let options = NormalizeOptions::new(vec![NormalizationStep::IgnoreComments]);
+    let options = DiffOptions::new(vec![NormalizationStep::IgnoreComments]);
 
     let diff = diff(before, &after, options);
     assert!(diff.has_changes);

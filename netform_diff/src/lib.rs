@@ -11,12 +11,12 @@
 //! # Example
 //!
 //! ```rust
-//! use netform_diff::{diff_documents, NormalizeOptions};
+//! use netform_diff::{diff_documents, DiffOptions};
 //! use netform_ir::parse_generic;
 //!
 //! let left = parse_generic("hostname old\n");
 //! let right = parse_generic("hostname new\n");
-//! let diff = diff_documents(&left, &right, NormalizeOptions::default()).unwrap();
+//! let diff = diff_documents(&left, &right, DiffOptions::default()).unwrap();
 //! assert!(diff.has_changes);
 //! ```
 
@@ -36,11 +36,13 @@ mod report;
 mod util;
 
 pub use flatten::build_comparison_view;
+#[allow(deprecated)]
+pub use model::NormalizeOptions;
 pub use model::{
-    ComparisonLine, ComparisonView, Diff, DiffError, DiffLine, DiffStats, Edit, EditAnchor,
-    Finding, FindingLevel, KeyKind, NormalizationStep, NormalizeOptions, OrderPolicy,
-    OrderPolicyConfig, OrderPolicyOverride, Plan, PlanAction, PlanFinding, PlanLineEdit,
-    PlanLineEditKind, derive_content_key, derive_occurrence_key, finding_code,
+    ComparisonLine, ComparisonView, Diff, DiffError, DiffLine, DiffOptions, DiffStats, Edit,
+    EditAnchor, Finding, FindingLevel, KeyKind, NormalizationStep, OrderPolicy, OrderPolicyConfig,
+    OrderPolicyOverride, Plan, PlanAction, PlanFinding, PlanLineEdit, PlanLineEditKind,
+    derive_content_key, derive_occurrence_key, finding_code,
 };
 pub use plan::build_plan;
 pub use report::{
@@ -51,11 +53,7 @@ pub use report::{
 use netform_ir::Document;
 
 /// compute a deterministic diff between two parsed documents.
-pub fn diff_documents(
-    a: &Document,
-    b: &Document,
-    options: NormalizeOptions,
-) -> Result<Diff, DiffError> {
+pub fn diff_documents(a: &Document, b: &Document, options: DiffOptions) -> Result<Diff, DiffError> {
     let (a_view, a_cuts) = flatten::flatten_document(a, &options);
     let (b_view, b_cuts) = flatten::flatten_document(b, &options);
     let mut computation = engine::diff_views(&a_view, &b_view, &options)?;

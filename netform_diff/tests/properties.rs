@@ -1,5 +1,5 @@
 use netform_dialects::DialectEntry;
-use netform_diff::{NormalizationStep, NormalizeOptions, build_comparison_view, diff_documents};
+use netform_diff::{DiffOptions, NormalizationStep, build_comparison_view, diff_documents};
 use netform_ir::parse_generic;
 use proptest::prelude::*;
 
@@ -208,8 +208,8 @@ proptest! {
         let doc_a = parse_generic(&a);
         let doc_b = parse_generic(&b);
 
-        let one = diff_documents(&doc_a, &doc_b, NormalizeOptions::default()).unwrap();
-        let two = diff_documents(&doc_a, &doc_b, NormalizeOptions::default()).unwrap();
+        let one = diff_documents(&doc_a, &doc_b, DiffOptions::default()).unwrap();
+        let two = diff_documents(&doc_a, &doc_b, DiffOptions::default()).unwrap();
 
         prop_assert_eq!(one, two);
     }
@@ -223,7 +223,7 @@ proptest! {
     #[test]
     fn self_diff_has_no_changes_generic(input in text_strategy()) {
         let doc = parse_generic(&input);
-        let diff = diff_documents(&doc, &doc, NormalizeOptions::default()).unwrap();
+        let diff = diff_documents(&doc, &doc, DiffOptions::default()).unwrap();
         prop_assert!(!diff.has_changes, "self-diff should report no changes");
         prop_assert!(diff.edits.is_empty(), "self-diff should have no edits");
         prop_assert_eq!(diff.stats.inserts, 0);
@@ -235,7 +235,7 @@ proptest! {
     fn self_diff_has_no_changes_ios_family(input in ios_like_strategy()) {
         for entry in ios_family() {
             let doc = (entry.parse)(&input);
-            let diff = diff_documents(&doc, &doc, NormalizeOptions::default()).unwrap();
+            let diff = diff_documents(&doc, &doc, DiffOptions::default()).unwrap();
             prop_assert!(!diff.has_changes, "{} self-diff should report no changes", entry.name);
         }
     }
@@ -243,34 +243,34 @@ proptest! {
     #[test]
     fn self_diff_has_no_changes_eos_dialect_constructs(input in eos_strategy()) {
         let doc = netform_dialects::eos::parse(&input);
-        let diff = diff_documents(&doc, &doc, NormalizeOptions::default()).unwrap();
+        let diff = diff_documents(&doc, &doc, DiffOptions::default()).unwrap();
         prop_assert!(!diff.has_changes, "EOS self-diff (dialect constructs) should report no changes");
     }
 
     #[test]
     fn self_diff_has_no_changes_nxos_dialect_constructs(input in nxos_strategy()) {
         let doc = netform_dialects::nxos::parse(&input);
-        let diff = diff_documents(&doc, &doc, NormalizeOptions::default()).unwrap();
+        let diff = diff_documents(&doc, &doc, DiffOptions::default()).unwrap();
         prop_assert!(!diff.has_changes, "NX-OS self-diff (dialect constructs) should report no changes");
     }
 
     #[test]
     fn self_diff_has_no_changes_fortios(input in fortios_strategy()) {
         let doc = netform_dialects::fortios::parse(&input);
-        let diff = diff_documents(&doc, &doc, NormalizeOptions::default()).unwrap();
+        let diff = diff_documents(&doc, &doc, DiffOptions::default()).unwrap();
         prop_assert!(!diff.has_changes, "FortiOS self-diff should report no changes");
     }
 
     #[test]
     fn self_diff_has_no_changes_junos(input in junos_strategy()) {
         let doc = netform_dialects::junos::parse(&input);
-        let diff = diff_documents(&doc, &doc, NormalizeOptions::default()).unwrap();
+        let diff = diff_documents(&doc, &doc, DiffOptions::default()).unwrap();
         prop_assert!(!diff.has_changes, "Junos self-diff should report no changes");
     }
 
     #[test]
     fn normalization_idempotent_ignore_comments(input in text_strategy()) {
-        let opts = NormalizeOptions::new(vec![NormalizationStep::IgnoreComments]);
+        let opts = DiffOptions::new(vec![NormalizationStep::IgnoreComments]);
         let doc = parse_generic(&input);
         let diff1 = diff_documents(&doc, &doc, opts.clone()).unwrap();
         let diff2 = diff_documents(&doc, &doc, opts).unwrap();
@@ -279,7 +279,7 @@ proptest! {
 
     #[test]
     fn normalization_idempotent_ignore_blanks(input in text_strategy()) {
-        let opts = NormalizeOptions::new(vec![NormalizationStep::IgnoreBlankLines]);
+        let opts = DiffOptions::new(vec![NormalizationStep::IgnoreBlankLines]);
         let doc = parse_generic(&input);
         let diff1 = diff_documents(&doc, &doc, opts.clone()).unwrap();
         let diff2 = diff_documents(&doc, &doc, opts).unwrap();
@@ -288,7 +288,7 @@ proptest! {
 
     #[test]
     fn normalization_idempotent_all_steps(input in text_strategy()) {
-        let opts = NormalizeOptions::new(vec![
+        let opts = DiffOptions::new(vec![
             NormalizationStep::IgnoreComments,
             NormalizationStep::IgnoreBlankLines,
             NormalizationStep::TrimTrailingWhitespace,
@@ -303,7 +303,7 @@ proptest! {
 
     #[test]
     fn collapse_internal_whitespace_ignores_respacing((a, b) in respaced_line_strategy()) {
-        let opts = NormalizeOptions::new(vec![NormalizationStep::CollapseInternalWhitespace]);
+        let opts = DiffOptions::new(vec![NormalizationStep::CollapseInternalWhitespace]);
         let diff = diff_documents(&parse_generic(&a), &parse_generic(&b), opts).unwrap();
         prop_assert!(!diff.has_changes, "{:?} and {:?} should compare equal", a, b);
     }
@@ -343,7 +343,7 @@ proptest! {
     #[test]
     fn nxos_key_hints_produced(input in nxos_strategy()) {
         let doc = netform_dialects::nxos::parse(&input);
-        let view = build_comparison_view(&doc, &NormalizeOptions::default());
+        let view = build_comparison_view(&doc, &DiffOptions::default());
         let hints: Vec<&str> = view
             .lines
             .iter()
@@ -356,7 +356,7 @@ proptest! {
     #[test]
     fn eos_key_hints_produced(input in eos_strategy()) {
         let doc = netform_dialects::eos::parse(&input);
-        let view = build_comparison_view(&doc, &NormalizeOptions::default());
+        let view = build_comparison_view(&doc, &DiffOptions::default());
         let hints: Vec<&str> = view
             .lines
             .iter()
@@ -368,7 +368,7 @@ proptest! {
     #[test]
     fn nxos_exposed_key_hints_come_from_known_constructs(input in nxos_strategy()) {
         let doc = netform_dialects::nxos::parse(&input);
-        let view = build_comparison_view(&doc, &NormalizeOptions::default());
+        let view = build_comparison_view(&doc, &DiffOptions::default());
         // every exposed hint must come from a block construct the strategy
         // generates. the allowlist deliberately excludes the leaf hints
         // (`feature:`, `ntp:`), which fold into content keys and must never
@@ -391,7 +391,7 @@ proptest! {
     #[test]
     fn eos_exposed_key_hints_come_from_known_constructs(input in eos_strategy()) {
         let doc = netform_dialects::eos::parse(&input);
-        let view = build_comparison_view(&doc, &NormalizeOptions::default());
+        let view = build_comparison_view(&doc, &DiffOptions::default());
         // every exposed hint must come from a block construct the strategy
         // generates (`peer-filter` sits in the leaf bucket but parses as a
         // block, so its hint is exposed). the allowlist deliberately excludes
@@ -442,7 +442,7 @@ interface Ethernet1/1
   description uplink
 ";
     let doc = netform_dialects::nxos::parse(input);
-    let view = build_comparison_view(&doc, &NormalizeOptions::default());
+    let view = build_comparison_view(&doc, &DiffOptions::default());
     let hints: Vec<&str> = view
         .lines
         .iter()
@@ -497,7 +497,7 @@ interface Management1
   ip address 10.0.0.1/24
 ";
     let doc = netform_dialects::eos::parse(input);
-    let view = build_comparison_view(&doc, &NormalizeOptions::default());
+    let view = build_comparison_view(&doc, &DiffOptions::default());
     let hints: Vec<&str> = view
         .lines
         .iter()
@@ -555,11 +555,11 @@ ntp server 10.0.0.1
 ntp peer 172.16.0.1
 ";
     let doc = netform_dialects::nxos::parse(input);
-    let view = build_comparison_view(&doc, &NormalizeOptions::default());
+    let view = build_comparison_view(&doc, &DiffOptions::default());
 
     // parse the same input again — content_keys must be identical.
     let doc2 = netform_dialects::nxos::parse(input);
-    let view2 = build_comparison_view(&doc2, &NormalizeOptions::default());
+    let view2 = build_comparison_view(&doc2, &DiffOptions::default());
 
     let keys1: Vec<u64> = view.lines.iter().map(|l| l.content_key).collect();
     let keys2: Vec<u64> = view2.lines.iter().map(|l| l.content_key).collect();

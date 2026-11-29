@@ -2,9 +2,8 @@ use std::collections::HashMap;
 use std::fs;
 
 use netform_diff::{
-    Diff, DiffLine, Edit, NormalizationStep, NormalizeOptions, OrderPolicy, OrderPolicyConfig,
-    Plan, PlanAction, PlanLineEdit, PlanLineEditKind, build_comparison_view, build_plan,
-    diff_documents,
+    Diff, DiffLine, DiffOptions, Edit, NormalizationStep, OrderPolicy, OrderPolicyConfig, Plan,
+    PlanAction, PlanLineEdit, PlanLineEditKind, build_comparison_view, build_plan, diff_documents,
 };
 use netform_ir::{Document, parse_generic};
 use proptest::prelude::*;
@@ -32,7 +31,7 @@ impl Tree {
 }
 
 /// parses `text` and nests its comparison lines by path.
-fn trees(text: &str, parse: Parse, options: &NormalizeOptions) -> Vec<Tree> {
+fn trees(text: &str, parse: Parse, options: &DiffOptions) -> Vec<Tree> {
     fn insert(roots: &mut Vec<Tree>, path: &[usize], node: Tree, depth: usize) {
         let siblings = roots;
         if depth + 1 == path.len() {
@@ -68,11 +67,11 @@ struct Applier<'a> {
     by_path: HashMap<Vec<usize>, usize>,
     replaced_from: HashMap<(usize, String), Vec<String>>,
     parse: Parse,
-    options: &'a NormalizeOptions,
+    options: &'a DiffOptions,
 }
 
 impl<'a> Applier<'a> {
-    fn new(left: &str, diff: &Diff, parse: Parse, options: &'a NormalizeOptions) -> Self {
+    fn new(left: &str, diff: &Diff, parse: Parse, options: &'a DiffOptions) -> Self {
         let mut applier = Self {
             nodes: vec![Node {
                 original: String::new(),
@@ -238,7 +237,7 @@ impl<'a> Applier<'a> {
 }
 
 /// diffs `left` against `right`, applies the plan to `left`, and compares the result with `right`.
-fn check_plan(left: &str, right: &str, parse: Parse, options: &NormalizeOptions) {
+fn check_plan(left: &str, right: &str, parse: Parse, options: &DiffOptions) {
     let diff = diff_documents(&parse(left), &parse(right), options.clone()).expect("diff");
     let plan = build_plan(&diff);
     let plan_json = serde_json::to_string_pretty(&plan).expect("serialize plan");
@@ -265,8 +264,8 @@ fn check_plan(left: &str, right: &str, parse: Parse, options: &NormalizeOptions)
     );
 }
 
-fn options_for(policy: OrderPolicy) -> NormalizeOptions {
-    NormalizeOptions::default().with_order_policy(OrderPolicyConfig {
+fn options_for(policy: OrderPolicy) -> DiffOptions {
+    DiffOptions::default().with_order_policy(OrderPolicyConfig {
         default: policy,
         overrides: Vec::new(),
     })
@@ -829,7 +828,7 @@ fn plans_apply_to_the_left_side_of_every_fixture() {
             .into_iter()
             .chain([fixture.order_policy]);
         for config in configs {
-            let options = NormalizeOptions::new(steps.clone()).with_order_policy(config);
+            let options = DiffOptions::new(steps.clone()).with_order_policy(config);
             check_plan(&fixture.intended, &fixture.actual, parse, &options);
             check_plan(&fixture.actual, &fixture.intended, parse, &options);
             checked += 2;

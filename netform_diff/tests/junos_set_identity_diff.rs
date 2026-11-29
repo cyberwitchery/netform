@@ -4,12 +4,12 @@
 
 use netform_dialects::junos::parse;
 use netform_diff::{
-    Diff, Edit, NormalizeOptions, OrderPolicy, OrderPolicyConfig, PlanAction, PlanLineEdit,
+    Diff, DiffOptions, Edit, OrderPolicy, OrderPolicyConfig, PlanAction, PlanLineEdit,
     PlanLineEditKind, build_plan, diff_documents, finding_code,
 };
 
-fn keyed_stable() -> NormalizeOptions {
-    NormalizeOptions::default().with_order_policy(OrderPolicyConfig {
+fn keyed_stable() -> DiffOptions {
+    DiffOptions::default().with_order_policy(OrderPolicyConfig {
         default: OrderPolicy::KeyedStable,
         overrides: Vec::new(),
     })
@@ -400,7 +400,7 @@ set interfaces ge-0/0/0 description uplink
         ),
     ] {
         let after = before.replace(&format!("{removed}\n"), "");
-        let diff = diff_documents(&parse(before), &parse(&after), NormalizeOptions::default())
+        let diff = diff_documents(&parse(before), &parse(&after), DiffOptions::default())
             .expect("junos configs should diff");
 
         let deleted: Vec<Vec<&str>> = diff

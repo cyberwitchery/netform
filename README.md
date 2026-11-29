@@ -62,13 +62,13 @@ assert_eq!(doc.render(), input);
 diff two configs:
 
 ```rust
-use netform_diff::{diff_documents, NormalizeOptions};
+use netform_diff::{diff_documents, DiffOptions};
 use netform_ir::parse_generic;
 
 let a = parse_generic("interface Ethernet1\n  description old\n");
 let b = parse_generic("interface Ethernet1\n  description new\n");
 
-let diff = diff_documents(&a, &b, NormalizeOptions::default()).unwrap();
+let diff = diff_documents(&a, &b, DiffOptions::default()).unwrap();
 assert_eq!(diff.stats.replaces, 1);
 ```
 

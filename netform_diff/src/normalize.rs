@@ -3,13 +3,13 @@ use std::ops::Range;
 
 use netform_ir::{TriviaKind, count_indent, ends_inside_quoted_value, quoted_spans};
 
-use crate::model::{NormalizationStep, NormalizeOptions};
+use crate::model::{DiffOptions, NormalizationStep};
 
 pub(crate) fn normalize_for_compare(
     raw: &str,
     trivia: TriviaKind,
     quoted_values: bool,
-    options: &NormalizeOptions,
+    options: &DiffOptions,
 ) -> Option<String> {
     // no step may drop or rewrite opaque literal text.
     if trivia == TriviaKind::Literal {
@@ -109,10 +109,10 @@ pub(crate) fn trivia_tag(kind: TriviaKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{NormalizationStep, NormalizeOptions};
+    use crate::model::{DiffOptions, NormalizationStep};
 
     fn collapse(input: &str) -> String {
-        let opts = NormalizeOptions::new(vec![NormalizationStep::CollapseInternalWhitespace]);
+        let opts = DiffOptions::new(vec![NormalizationStep::CollapseInternalWhitespace]);
         normalize_for_compare(input, TriviaKind::Content, false, &opts).unwrap()
     }
 
@@ -138,7 +138,7 @@ mod tests {
 
     #[test]
     fn collapse_internal_whitespace_keeps_every_quoted_value() {
-        let opts = NormalizeOptions::new(vec![NormalizationStep::CollapseInternalWhitespace]);
+        let opts = DiffOptions::new(vec![NormalizationStep::CollapseInternalWhitespace]);
         for (input, expected) in [
             (
                 r#"    set member "a"  "b  c"   "d   e"  f"#,

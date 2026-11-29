@@ -4,25 +4,25 @@
 
 use netform_dialects::iosxe::parse;
 use netform_diff::{
-    Diff, Edit, NormalizationStep, NormalizeOptions, OrderPolicy, OrderPolicyConfig,
-    diff_documents, finding_code,
+    Diff, DiffOptions, Edit, NormalizationStep, OrderPolicy, OrderPolicyConfig, diff_documents,
+    finding_code,
 };
 
-fn diff(a: &str, b: &str, options: NormalizeOptions) -> Diff {
+fn diff(a: &str, b: &str, options: DiffOptions) -> Diff {
     diff_documents(&parse(a), &parse(b), options).unwrap()
 }
 
-fn ignore_comments() -> NormalizeOptions {
-    NormalizeOptions::new(vec![NormalizationStep::IgnoreComments])
+fn ignore_comments() -> DiffOptions {
+    DiffOptions::new(vec![NormalizationStep::IgnoreComments])
 }
 
-fn keyed_stable() -> NormalizeOptions {
-    NormalizeOptions {
+fn keyed_stable() -> DiffOptions {
+    DiffOptions {
         order_policy: OrderPolicyConfig {
             default: OrderPolicy::KeyedStable,
             overrides: Vec::new(),
         },
-        ..NormalizeOptions::default()
+        ..DiffOptions::default()
     }
 }
 
@@ -253,7 +253,7 @@ fn whitespace_normalization_does_not_mask_banner_text_changes() {
     let before = "banner motd ^C\n\tascii  art\n^C\n";
     let after = "banner motd ^C\n    ascii art \n^C\n";
 
-    let options = NormalizeOptions::new(vec![
+    let options = DiffOptions::new(vec![
         NormalizationStep::NormalizeLeadingWhitespace,
         NormalizationStep::CollapseInternalWhitespace,
         NormalizationStep::TrimTrailingWhitespace,
@@ -270,7 +270,7 @@ fn ignore_blank_lines_keeps_a_blank_banner_line() {
     let before = "banner motd ^C\ntop\n\nbottom\n^C\n";
     let after = "banner motd ^C\ntop\nbottom\n^C\n";
 
-    let options = NormalizeOptions::new(vec![NormalizationStep::IgnoreBlankLines]);
+    let options = DiffOptions::new(vec![NormalizationStep::IgnoreBlankLines]);
 
     let diff = diff(before, after, options);
     assert!(

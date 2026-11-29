@@ -204,175 +204,204 @@ fn set_style_key_hint(args: &[&str]) -> Option<String> {
 /// collide on one key, accepted so a value change diffs as an edit rather
 /// than an add/remove pair.
 fn set_identity_len(section: &str, args: &[&str]) -> Option<usize> {
-    match (section, args) {
-        ("system", ["host-name" | "domain-name" | "time-zone", _]) => Some(1),
-        ("system", ["location", _, _]) => Some(2),
-        ("system", ["root-authentication", "encrypted-password", _]) => Some(2),
-        (
-            "system",
-            [
-                "services",
-                "ssh",
-                "ciphers" | "macs" | "key-exchange" | "hostkey-algorithm",
-                _,
-            ],
-        ) => None,
-        ("system", ["services", _, _, _]) => Some(3),
-        (
-            "system",
-            [
-                "login",
-                "user",
-                _,
-                "authentication",
-                "encrypted-password",
-                _,
-            ],
-        ) => Some(5),
-        ("system", ["login", "user", _, "authentication", ..]) => None,
-        ("system", ["login", "user", _, _, ..]) => Some(4),
-        ("system", ["syslog", "host" | "file" | "user", _, _, _]) => Some(4),
+    match section {
+        "system" => system_identity_len(args),
+        "security" => security_identity_len(args),
+        "snmp" => snmp_identity_len(args),
+        "chassis" => chassis_identity_len(args),
+        "class-of-service" => class_of_service_identity_len(args),
+        "forwarding-options" => forwarding_options_identity_len(args),
+        "routing-options" => routing_options_identity_len(args),
+        "interfaces" => interfaces_identity_len(args),
+        "routing-instances" => routing_instances_identity_len(args),
+        "protocols" => protocols_identity_len(args),
+        "firewall" => firewall_identity_len(args),
+        "vlans" => vlans_identity_len(args),
+        "applications" => applications_identity_len(args),
+        "policy-options" => policy_options_identity_len(args),
+        _ => None,
+    }
+}
 
-        ("security", ["policies", "default-policy", _]) => Some(2),
-        ("security", ["zones", "security-zone", _, "description" | "screen", _]) => Some(4),
-        ("security", ["address-book", _, "address", _, _]) => Some(4),
+fn system_identity_len(args: &[&str]) -> Option<usize> {
+    match args {
+        ["host-name" | "domain-name" | "time-zone", _] => Some(1),
+        ["location", _, _] => Some(2),
+        ["root-authentication", "encrypted-password", _] => Some(2),
+        [
+            "services",
+            "ssh",
+            "ciphers" | "macs" | "key-exchange" | "hostkey-algorithm",
+            _,
+        ] => None,
+        ["services", _, _, _] => Some(3),
+        [
+            "login",
+            "user",
+            _,
+            "authentication",
+            "encrypted-password",
+            _,
+        ] => Some(5),
+        ["login", "user", _, "authentication", ..] => None,
+        ["login", "user", _, _, ..] => Some(4),
+        ["syslog", "host" | "file" | "user", _, _, _] => Some(4),
+        _ => None,
+    }
+}
 
-        ("snmp", ["contact" | "location" | "name", _]) => Some(1),
-        ("snmp", ["community", _, "authorization", _]) => Some(3),
+fn security_identity_len(args: &[&str]) -> Option<usize> {
+    match args {
+        ["policies", "default-policy", _] => Some(2),
+        ["zones", "security-zone", _, "description" | "screen", _] => Some(4),
+        ["address-book", _, "address", _, _] => Some(4),
+        _ => None,
+    }
+}
 
-        ("chassis", ["alarm", _, _, _]) => Some(3),
-        ("chassis", ["aggregated-devices", _, "device-count", _]) => Some(3),
+fn snmp_identity_len(args: &[&str]) -> Option<usize> {
+    match args {
+        ["contact" | "location" | "name", _] => Some(1),
+        ["community", _, "authorization", _] => Some(3),
+        _ => None,
+    }
+}
 
-        ("class-of-service", ["interfaces", _, "scheduler-map", _]) => Some(3),
-        ("class-of-service", ["interfaces", _, "unit", _, "scheduler-map", _]) => Some(5),
+fn chassis_identity_len(args: &[&str]) -> Option<usize> {
+    match args {
+        ["alarm", _, _, _] => Some(3),
+        ["aggregated-devices", _, "device-count", _] => Some(3),
+        _ => None,
+    }
+}
 
-        ("forwarding-options", ["sampling", "input", _, _]) => Some(3),
+fn class_of_service_identity_len(args: &[&str]) -> Option<usize> {
+    match args {
+        ["interfaces", _, "scheduler-map", _] => Some(3),
+        ["interfaces", _, "unit", _, "scheduler-map", _] => Some(5),
+        _ => None,
+    }
+}
 
-        ("routing-options", ["autonomous-system" | "router-id", _]) => Some(1),
-        (
-            "routing-options",
-            [
-                "static" | "aggregate" | "generate",
-                "route",
-                _,
-                "discard" | "reject" | "receive",
-            ],
-        ) => Some(3),
-        (
-            "routing-options",
-            [
-                "static" | "aggregate" | "generate",
-                "route",
-                _,
-                "qualified-next-hop",
-                _,
-                _,
-                ..,
-            ],
-        ) => Some(6),
-        ("routing-options", ["static" | "aggregate" | "generate", "route", _, _, ..]) => Some(4),
-        (
-            "routing-options",
-            [
-                "rib",
-                _,
-                "static" | "aggregate" | "generate",
-                "route",
-                _,
-                "discard" | "reject" | "receive",
-            ],
-        ) => Some(5),
-        (
-            "routing-options",
-            [
-                "rib",
-                _,
-                "static" | "aggregate" | "generate",
-                "route",
-                _,
-                "qualified-next-hop",
-                _,
-                _,
-                ..,
-            ],
-        ) => Some(8),
-        (
-            "routing-options",
-            [
-                "rib",
-                _,
-                "static" | "aggregate" | "generate",
-                "route",
-                _,
-                _,
-                ..,
-            ],
-        ) => Some(6),
+fn forwarding_options_identity_len(args: &[&str]) -> Option<usize> {
+    match args {
+        ["sampling", "input", _, _] => Some(3),
+        _ => None,
+    }
+}
 
-        ("interfaces", [_, "description" | "mtu", _]) => Some(2),
-        ("interfaces", [_, "unit", _, "description" | "vlan-id", _]) => Some(4),
-        ("interfaces", [_, "unit", _, "family", _, "mtu", _]) => Some(6),
-        ("interfaces", [_, "unit", _, "family", _, "filter", "input" | "output", _]) => Some(7),
+fn routing_options_identity_len(args: &[&str]) -> Option<usize> {
+    match args {
+        ["autonomous-system" | "router-id", _] => Some(1),
+        ["rib", _, route @ ..] => route_identity_len(route).map(|len| len + 2),
+        route => route_identity_len(route),
+    }
+}
 
-        (
-            "routing-instances",
-            [
-                _,
-                "instance-type" | "route-distinguisher" | "description",
-                _,
-            ],
-        ) => Some(2),
+/// a `static`, `aggregate` or `generate` route, at the top of
+/// `routing-options` or under one of its `rib`s.
+fn route_identity_len(args: &[&str]) -> Option<usize> {
+    match args {
+        [
+            "static" | "aggregate" | "generate",
+            "route",
+            _,
+            "discard" | "reject" | "receive",
+        ] => Some(3),
+        [
+            "static" | "aggregate" | "generate",
+            "route",
+            _,
+            "qualified-next-hop",
+            _,
+            _,
+            ..,
+        ] => Some(6),
+        ["static" | "aggregate" | "generate", "route", _, _, ..] => Some(4),
+        _ => None,
+    }
+}
 
-        (
-            "protocols",
-            [
-                "bgp",
-                "group",
-                _,
-                "type" | "peer-as" | "local-address" | "description",
-                _,
-            ],
-        ) => Some(4),
-        (
-            "protocols",
-            [
-                "bgp",
-                "group",
-                _,
-                "neighbor",
-                _,
-                "peer-as" | "local-address" | "description",
-                _,
-            ],
-        ) => Some(6),
-        ("protocols", ["ospf" | "ospf3", "area", _, "interface", _, "metric", _]) => Some(6),
+fn interfaces_identity_len(args: &[&str]) -> Option<usize> {
+    match args {
+        [_, "description" | "mtu", _] => Some(2),
+        [_, "unit", _, "description" | "vlan-id", _] => Some(4),
+        [_, "unit", _, "family", _, "mtu", _] => Some(6),
+        [_, "unit", _, "family", _, "filter", "input" | "output", _] => Some(7),
+        _ => None,
+    }
+}
 
-        (
-            "firewall",
-            [
-                "policer",
-                _,
-                "if-exceeding",
-                "bandwidth-limit" | "burst-size-limit",
-                _,
-            ],
-        ) => Some(4),
+fn routing_instances_identity_len(args: &[&str]) -> Option<usize> {
+    match args {
+        [
+            _,
+            "instance-type" | "route-distinguisher" | "description",
+            _,
+        ] => Some(2),
+        _ => None,
+    }
+}
 
-        ("vlans", [_, "vlan-id" | "description" | "l3-interface", _]) => Some(2),
-        ("vlans", [_, "vxlan", "vni", _]) => Some(3),
+fn protocols_identity_len(args: &[&str]) -> Option<usize> {
+    match args {
+        [
+            "bgp",
+            "group",
+            _,
+            "type" | "peer-as" | "local-address" | "description",
+            _,
+        ] => Some(4),
+        [
+            "bgp",
+            "group",
+            _,
+            "neighbor",
+            _,
+            "peer-as" | "local-address" | "description",
+            _,
+        ] => Some(6),
+        ["ospf" | "ospf3", "area", _, "interface", _, "metric", _] => Some(6),
+        _ => None,
+    }
+}
 
-        (
-            "applications",
-            [
-                "application",
-                _,
-                "protocol" | "source-port" | "destination-port",
-                _,
-            ],
-        ) => Some(3),
+fn firewall_identity_len(args: &[&str]) -> Option<usize> {
+    match args {
+        [
+            "policer",
+            _,
+            "if-exceeding",
+            "bandwidth-limit" | "burst-size-limit",
+            _,
+        ] => Some(4),
+        _ => None,
+    }
+}
 
-        ("policy-options", ["as-path", _, _]) => Some(2),
+fn vlans_identity_len(args: &[&str]) -> Option<usize> {
+    match args {
+        [_, "vlan-id" | "description" | "l3-interface", _] => Some(2),
+        [_, "vxlan", "vni", _] => Some(3),
+        _ => None,
+    }
+}
 
+fn applications_identity_len(args: &[&str]) -> Option<usize> {
+    match args {
+        [
+            "application",
+            _,
+            "protocol" | "source-port" | "destination-port",
+            _,
+        ] => Some(3),
+        _ => None,
+    }
+}
+
+fn policy_options_identity_len(args: &[&str]) -> Option<usize> {
+    match args {
+        ["as-path", _, _] => Some(2),
         _ => None,
     }
 }

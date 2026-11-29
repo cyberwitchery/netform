@@ -6,7 +6,7 @@ top-level drift is exposed as `Diff.has_changes`.
 
 ## normalization
 
-`NormalizeOptions` uses an explicit ordered step pipeline. `config-diff` turns on one step per flag
+`DiffOptions` uses an explicit ordered step pipeline. `config-diff` turns on one step per flag
 and runs them in this order, whatever the order of the flags:
 
 - `ignore_comments` (`--ignore-comments`): drops the lines the dialect classifies as comments.

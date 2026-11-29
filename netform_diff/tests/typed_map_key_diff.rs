@@ -2,7 +2,7 @@
 
 use netform_dialects::nxos::parse;
 use netform_diff::{
-    Diff, Edit, NormalizeOptions, OrderPolicy, OrderPolicyConfig, diff_documents, finding_code,
+    Diff, DiffOptions, Edit, OrderPolicy, OrderPolicyConfig, diff_documents, finding_code,
 };
 
 const BEFORE: &str = "\
@@ -53,7 +53,7 @@ policy-map type control-plane copp-system-p
 ";
 
 fn keyed_stable_diff(before: &str, after: &str) -> Diff {
-    let options = NormalizeOptions::default().with_order_policy(OrderPolicyConfig {
+    let options = DiffOptions::default().with_order_policy(OrderPolicyConfig {
         default: OrderPolicy::KeyedStable,
         overrides: Vec::new(),
     });
