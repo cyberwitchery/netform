@@ -291,7 +291,7 @@ fn lines_past_the_nesting_limit_are_flagged_and_count_as_changes_when_they_diffe
             parent_ordered(),
             true,
             2,
-            vec![Path(vec![0; 127]), second_126(), second_126()],
+            vec![second_126(), Path(vec![0; 127]), Path(vec![0; 127])],
         ),
         (
             125,

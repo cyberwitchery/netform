@@ -86,8 +86,39 @@ flagged: EOS `ntp server 10.0.0.1 prefer` changed to `ntp server 10.0.0.1` is on
 finding under `ordered` and `keyed-stable`, and a flagged delete and insert under `unordered`.
 inside a block nothing is flagged this way.
 
-which of several candidate siblings pairs with which, and so which lines a change is reported
-against, is not specified yet and can change between releases.
+under `ordered`, siblings pair in two steps, the same at the top level and inside blocks:
+
+1. siblings that are identical, with the same key and the same normalized lines, children included,
+   pair first, in order: as many such pairs as keep both files' order.
+2. in each gap between two such pairs, the siblings left on both sides pair on their key, in order,
+   again as many as keep both files' order.
+
+what is left in a gap is deleted or inserted. where several pairings keep as many pairs, the one
+taken does not depend on which file comes first; which one it is is not specified yet. so an
+unchanged line keeps its partner when a changed line moves past it. with this IOS XE `a.cfg`, and a
+`b.cfg` that has the ntp line first and names the route `Y`, the ntp lines pair first and the route
+is left alone in its gap:
+
+```text
+ip route 10.0.0.0 255.0.0.0 192.0.2.1 name X
+ntp server 192.0.2.1
+```
+
+```text
+$ config-diff --dialect iosxe a.cfg b.cfg
+--- a.cfg
++++ b.cfg
+@@ delete 1 line(s) at key 0x0a50281822e7ed5f @@
+- ip route 10.0.0.0 255.0.0.0 192.0.2.1 name X
+@@ insert 1 line(s) at key 0x0a50281822e7ed5f @@
++ ip route 10.0.0.0 255.0.0.0 192.0.2.1 name Y
+
+warning [diff_unreliable_region]: diff used fallback segment alignment for this context
+warning [diff_unreliable_region]: diff used fallback segment alignment for this context
+```
+
+under `unordered` and `keyed-stable`, which of several candidate siblings pairs with which, and so
+which lines a change is reported against, is not specified yet and can change between releases.
 
 ## policy overrides
 
@@ -101,7 +132,8 @@ the flag may be repeated. each level takes the policy of the longest PATH that n
 its ancestors (of the first flag, if that PATH is given twice), and `--order-policy` where none
 does. under an `ordered` level, though, a run of siblings that do not pair is compared under the
 policy of its first sibling's own path, so an override on a line with no children can change how the
-run it starts is reported; like the pairing rules, this is not specified yet.
+run it starts is reported; like pairing under `unordered` and `keyed-stable`, this is not specified
+yet.
 
 with this `a.cfg`, and a `b.cfg` that swaps the interface's two lines, `ordered` reports the swap
 and an override on `interface Ethernet1` (path `1`) ignores it:

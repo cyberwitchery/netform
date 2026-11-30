@@ -45,27 +45,11 @@ pub(crate) fn diff_views(
 ) -> Result<DiffComputation, DiffError> {
     let mut edits = Vec::new();
     let mut notes = Notes::default();
-    let mut budget = SHARED_LINES_BUDGET;
     let root = netform_ir::Path(Vec::new());
     if options.policy_for_path(&root) == OrderPolicy::Unordered {
-        diff_unordered_root(
-            &a.lines,
-            &b.lines,
-            options,
-            &mut budget,
-            &mut edits,
-            &mut notes,
-        )?;
+        diff_unordered_root(&a.lines, &b.lines, options, &mut edits, &mut notes)?;
     } else {
-        diff_segment_level(
-            &a.lines,
-            &b.lines,
-            &root,
-            options,
-            &mut budget,
-            &mut edits,
-            &mut notes,
-        )?;
+        diff_segment_level(&a.lines, &b.lines, &root, options, &mut edits, &mut notes)?;
     }
     Ok(DiffComputation {
         edits,
@@ -80,7 +64,6 @@ fn diff_unordered_root(
     a_lines: &[ComparisonLine],
     b_lines: &[ComparisonLine],
     options: &DiffOptions,
-    budget: &mut usize,
     edits: &mut Vec<Edit>,
     notes: &mut Notes,
 ) -> Result<(), DiffError> {
@@ -100,7 +83,6 @@ fn diff_unordered_root(
         b_segments,
         OrderPolicy::Unordered,
         options,
-        budget,
         edits,
         notes,
     )?;
@@ -153,7 +135,6 @@ fn diff_segment_level(
     b_lines: &[ComparisonLine],
     level_path: &netform_ir::Path,
     options: &DiffOptions,
-    budget: &mut usize,
     edits: &mut Vec<Edit>,
     notes: &mut Notes,
 ) -> Result<(), DiffError> {
@@ -162,7 +143,7 @@ fn diff_segment_level(
     let a_segments = segment_at(a_lines, depth);
     let b_segments = segment_at(b_lines, depth);
 
-    let ops = align_segments(&a_segments, &b_segments, level_policy, options, budget)?;
+    let ops = align_segments(&a_segments, &b_segments, level_policy)?;
 
     let a_count = a_segments.len();
     let b_count = b_segments.len();
@@ -188,7 +169,6 @@ fn diff_segment_level(
                         &mut pending_runs,
                         policy,
                         options,
-                        budget,
                         edits,
                         notes,
                     )?;
@@ -210,7 +190,7 @@ fn diff_segment_level(
                     a_count,
                     b_count,
                 })?;
-                diff_matched_segment(&left, &right, options, budget, edits, notes)?;
+                diff_matched_segment(&left, &right, options, edits, notes)?;
             }
             Op::Delete => {
                 if !run_open {
@@ -246,7 +226,6 @@ fn diff_segment_level(
         &mut pending_runs,
         policy,
         options,
-        budget,
         edits,
         notes,
     )?;
@@ -256,28 +235,19 @@ fn diff_segment_level(
     Ok(())
 }
 
-/// the most work `prefer_shared_lines` does across one diff before it keeps Myers' pairs
-/// instead: a unit per cell, plus a unit per line or search step it spends weighing two blocks.
-const SHARED_LINES_BUDGET: usize = 1 << 24;
-
-/// aligns siblings by key, re-pairing each run of same-key matches identical siblings first.
-fn align_segments(
-    a: &[Segment],
-    b: &[Segment],
-    policy: OrderPolicy,
-    options: &DiffOptions,
-    budget: &mut usize,
-) -> Result<Vec<Op>, DiffError> {
+/// aligns siblings: under `ordered` by `pair_in_order`, otherwise by key, re-pairing
+/// each run of same-key matches identical siblings first.
+fn align_segments(a: &[Segment], b: &[Segment], policy: OrderPolicy) -> Result<Vec<Op>, DiffError> {
+    if policy == OrderPolicy::Ordered {
+        return Ok(ops_from_pairs(a.len(), b.len(), &pair_in_order(a, b)?));
+    }
     let keys = |segments: &[Segment]| {
         segments
             .iter()
             .map(|segment| segment.segment_key)
             .collect::<Vec<_>>()
     };
-    let mut matches = matched_pairs(&compute_ops(&keys(a), &keys(b))?);
-    if policy == OrderPolicy::Ordered {
-        matches = prefer_shared_lines(a, b, matches, options, budget);
-    }
+    let matches = matched_pairs(&compute_ops(&keys(a), &keys(b))?);
 
     let mut pairs = Vec::with_capacity(matches.len());
     let mut start = 0;
@@ -307,226 +277,87 @@ fn align_segments(
     Ok(ops_from_pairs(a.len(), b.len(), &pairs))
 }
 
-/// re-pairs siblings by key, keeping as many pairs as Myers found and choosing, among
-/// such pairings, the one whose pairs keep the most lines, then the most of Myers'.
+/// pairs the siblings of an `ordered` level: identical siblings first, in order, then,
+/// in each gap between two such pairs, the remaining siblings that share a key, in order.
 ///
-/// it takes its work out of `budget`, and past it returns Myers' pairs unchanged, emptying
-/// `budget` if it overran while weighing.
-fn prefer_shared_lines(
+/// Myers breaks ties between equally long pairings by argument order, so the side whose
+/// lines, then identities, sort first is always passed first: the pairs do not depend on
+/// which file comes first.
+fn pair_in_order(a: &[Segment], b: &[Segment]) -> Result<Vec<(usize, usize)>, DiffError> {
+    fn text(segments: &[Segment]) -> impl Iterator<Item = (usize, &str)> {
+        segments
+            .iter()
+            .flat_map(|segment| &segment.lines)
+            .map(|line| (line.path.0.len(), line.normalized.as_str()))
+    }
+    let identities = |segments: &[Segment]| {
+        segments
+            .iter()
+            .map(|segment| {
+                let mut hasher = xxhash_rust::xxh3::Xxh3Default::new();
+                hasher.update(&segment.segment_key.to_le_bytes());
+                hasher.update(&segment_fingerprint(segment).to_le_bytes());
+                hasher.digest()
+            })
+            .collect::<Vec<_>>()
+    };
+    let (a_ids, b_ids) = (identities(a), identities(b));
+    if text(a).cmp(text(b)).then_with(|| a_ids.cmp(&b_ids)).is_gt() {
+        let pairs = pair_identical_then_keyed(b, a, &b_ids, &a_ids)?;
+        return Ok(pairs
+            .into_iter()
+            .map(|(right, left)| (left, right))
+            .collect());
+    }
+    pair_identical_then_keyed(a, b, &a_ids, &b_ids)
+}
+
+fn pair_identical_then_keyed(
     a: &[Segment],
     b: &[Segment],
-    myers: Vec<(usize, usize)>,
-    options: &DiffOptions,
-    budget: &mut usize,
-) -> Vec<(usize, usize)> {
-    let (deletes, inserts) = (a.len() - myers.len(), b.len() - myers.len());
-    if deletes + inserts == 0 {
-        return myers;
-    }
-
-    let identical = |(left, right): (usize, usize)| {
-        segment_fingerprint(&a[left]) == segment_fingerprint(&b[right])
+    a_ids: &[u64],
+    b_ids: &[u64],
+) -> Result<Vec<(usize, usize)>, DiffError> {
+    let keys = |segments: &[Segment]| {
+        segments
+            .iter()
+            .map(|segment| segment.segment_key)
+            .collect::<Vec<_>>()
     };
-    let prefix = myers
-        .iter()
-        .enumerate()
-        .take_while(|&(index, &pair)| pair == (index, index) && identical(pair))
-        .count();
-    let suffix = myers[prefix..]
-        .iter()
-        .rev()
-        .enumerate()
-        .take_while(|&(index, &pair)| {
-            pair == (a.len() - 1 - index, b.len() - 1 - index) && identical(pair)
-        })
-        .count();
-    let (n, m) = (a.len() - prefix - suffix, b.len() - prefix - suffix);
-    let width = deletes + inserts + 1;
-    let cells = (n + 1).saturating_mul(width);
-    if myers.len() == prefix + suffix || cells > *budget {
-        return myers;
-    }
-    *budget -= cells;
+    let identical = common_pairs(a_ids, b_ids)?;
 
-    let a_weighed = a[prefix..prefix + n]
-        .iter()
-        .map(Weighed::new)
-        .collect::<Vec<_>>();
-    let b_weighed = b[prefix..prefix + m]
-        .iter()
-        .map(Weighed::new)
-        .collect::<Vec<_>>();
-    let mut myers_partner = vec![usize::MAX; n];
-    for &(left, right) in &myers[prefix..myers.len() - suffix] {
-        myers_partner[left - prefix] = right - prefix;
+    let mut pairs = Vec::with_capacity(identical.len());
+    let (mut a_from, mut b_from) = (0, 0);
+    for (a_to, b_to) in identical.into_iter().chain([(a.len(), b.len())]) {
+        let gap = common_pairs(&keys(&a[a_from..a_to]), &keys(&b[b_from..b_to]))?;
+        pairs.extend(
+            gap.into_iter()
+                .map(|(left, right)| (a_from + left, b_from + right)),
+        );
+        pairs.push((a_to, b_to));
+        (a_from, b_from) = (a_to + 1, b_to + 1);
     }
-
-    // a pairing with the most key matches stays on diagonals j - i in [-deletes, inserts].
-    let mut steps = vec![Op::Equal; (n + 1) * width];
-    let mut previous = vec![(0, 0, 0); width];
-    let mut current = previous.clone();
-    for i in 0..=n {
-        for band in 0..width {
-            let Some(j) = (i + band).checked_sub(deletes).filter(|&j| j <= m) else {
-                continue;
-            };
-            let mut best = None;
-            if i > 0 && band + 1 < width {
-                best = Some((previous[band + 1], Op::Delete));
-            }
-            if j > 0 && band > 0 && best.is_none_or(|(score, _)| current[band - 1] > score) {
-                best = Some((current[band - 1], Op::Insert));
-            }
-            if i > 0 && j > 0 && a[prefix + i - 1].segment_key == b[prefix + j - 1].segment_key {
-                let Some(shared) =
-                    shared_lines(&a_weighed[i - 1], &b_weighed[j - 1], options, budget)
-                else {
-                    *budget = 0;
-                    return myers;
-                };
-                let (pairs, lines, kept) = previous[band];
-                let score = (
-                    pairs + 1,
-                    lines + shared,
-                    kept + usize::from(myers_partner[i - 1] == j - 1),
-                );
-                if best.is_none_or(|(best_score, _)| score > best_score) {
-                    best = Some((score, Op::Equal));
-                }
-            }
-            let (score, step) = best.unwrap_or(((0, 0, 0), Op::Equal));
-            current[band] = score;
-            steps[i * width + band] = step;
-        }
-        std::mem::swap(&mut previous, &mut current);
-    }
-
-    let mut middle = Vec::with_capacity(myers.len() - prefix - suffix);
-    let (mut i, mut j) = (n, m);
-    while i > 0 || j > 0 {
-        match steps[i * width + j + deletes - i] {
-            Op::Equal => {
-                middle.push((prefix + i - 1, prefix + j - 1));
-                i -= 1;
-                j -= 1;
-            }
-            Op::Delete => i -= 1,
-            Op::Insert => j -= 1,
-        }
-    }
-
-    let mut pairs = myers[..prefix].to_vec();
-    pairs.extend(middle.into_iter().rev());
-    pairs.extend_from_slice(&myers[myers.len() - suffix..]);
-    pairs
+    pairs.pop();
+    Ok(pairs)
 }
 
-/// a sibling with what `shared_lines` compares precomputed.
-struct Weighed<'a> {
-    segment: &'a Segment,
-    fingerprint: u64,
-    /// a block's lines as hashes of their depth and normalized text, in order and sorted.
-    lines: Vec<u64>,
-    sorted: Vec<u64>,
-}
-
-impl<'a> Weighed<'a> {
-    fn new(segment: &'a Segment) -> Self {
-        let lines = if segment.is_block {
-            segment.lines.iter().map(line_hash).collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
-        let mut sorted = lines.clone();
-        sorted.sort_unstable();
-        Self {
-            segment,
-            fingerprint: segment_fingerprint(segment),
-            lines,
-            sorted,
-        }
-    }
-}
-
-/// the lines two key-equal siblings keep when paired, or `None` once weighing them
-/// overruns `budget`.
-///
-/// blocks whose children are diffed `ordered` keep the longest common subsequence of
-/// their lines; other blocks keep every line the two share at the same depth.
-fn shared_lines(
-    left: &Weighed,
-    right: &Weighed,
-    options: &DiffOptions,
-    budget: &mut usize,
-) -> Option<usize> {
-    let (left_header, right_header) = (&left.segment.lines[0], &right.segment.lines[0]);
-    if left.fingerprint == right.fingerprint {
-        return Some(left.segment.lines.len());
-    }
-    if !(left.segment.is_block && right.segment.is_block) {
-        return Some(usize::from(
-            left_header.normalized == right_header.normalized,
-        ));
-    }
-    if options.policy_for_path(&left_header.path) == OrderPolicy::Ordered {
-        return lcs_len(&left.lines, &right.lines, budget);
-    }
-    *budget = budget.checked_sub(left.lines.len() + right.lines.len())?;
-    Some(sorted_overlap(&left.sorted, &right.sorted))
-}
-
-/// the length of the longest common subsequence of `a` and `b`, by Myers' forward search,
-/// charging `budget` a unit per diagonal it extends and per match it follows.
-fn lcs_len(a: &[u64], b: &[u64], budget: &mut usize) -> Option<usize> {
-    let (n, m) = (a.len(), b.len());
-    let centre = n + m + 1;
-    let mut furthest = vec![0; 2 * centre + 1];
-    let mut d = 0;
-    loop {
-        for k in (centre - d..=centre + d).step_by(2) {
-            let mut x = if k == centre - d || (k != centre + d && furthest[k - 1] < furthest[k + 1])
-            {
-                furthest[k + 1]
-            } else {
-                furthest[k - 1] + 1
-            };
-            let start = x;
-            while x < n && x + centre - k < m && a[x] == b[x + centre - k] {
-                x += 1;
-            }
-            *budget = budget.checked_sub(1 + x - start)?;
-            furthest[k] = x;
-            if x >= n && x + centre >= m + k {
-                return Some((n + m - d) / 2);
-            }
-        }
-        d += 1;
-    }
-}
-
-/// how many items two sorted lists share, counting repeats.
-fn sorted_overlap(left: &[u64], right: &[u64]) -> usize {
-    let (mut i, mut j, mut shared) = (0, 0, 0);
-    while i < left.len() && j < right.len() {
-        match left[i].cmp(&right[j]) {
-            std::cmp::Ordering::Less => i += 1,
-            std::cmp::Ordering::Greater => j += 1,
-            std::cmp::Ordering::Equal => {
-                shared += 1;
-                i += 1;
-                j += 1;
-            }
-        }
-    }
-    shared
-}
-
-/// hashes a line's depth and normalized text.
-fn line_hash(line: &ComparisonLine) -> u64 {
-    let mut hasher = xxhash_rust::xxh3::Xxh3Default::new();
-    hasher.update(&line.path.0.len().to_le_bytes());
-    hasher.update(line.normalized.as_bytes());
-    hasher.digest()
+/// the (left, right) index pairs of a longest common subsequence of `a` and `b`, by
+/// Myers over only the items found on both sides.
+fn common_pairs(a: &[u64], b: &[u64]) -> Result<Vec<(usize, usize)>, DiffError> {
+    let shared = |side: &[u64], other: &[u64]| -> (Vec<usize>, Vec<u64>) {
+        let other = other.iter().collect::<std::collections::HashSet<_>>();
+        side.iter()
+            .enumerate()
+            .filter(|(_, item)| other.contains(item))
+            .map(|(index, &item)| (index, item))
+            .unzip()
+    };
+    let (a_index, a_items) = shared(a, b);
+    let (b_index, b_items) = shared(b, a);
+    Ok(matched_pairs(&compute_ops(&a_items, &b_items)?)
+        .into_iter()
+        .map(|(left, right)| (a_index[left], b_index[right]))
+        .collect())
 }
 
 /// the (left, right) index of every segment pair `ops` matches.
@@ -621,7 +452,6 @@ fn diff_matched_segment(
     left: &Segment,
     right: &Segment,
     options: &DiffOptions,
-    budget: &mut usize,
     edits: &mut Vec<Edit>,
     notes: &mut Notes,
 ) -> Result<(), DiffError> {
@@ -632,7 +462,7 @@ fn diff_matched_segment(
             .cut_pairs
             .push((left_header.path.clone(), right_header.path.clone()));
     }
-    diff_matched_contents(left, right, options, budget, edits, notes)?;
+    diff_matched_contents(left, right, options, edits, notes)?;
     anchor_child_inserts(&mut edits[first_edit..], &left.lines[0], &right.lines[0]);
     Ok(())
 }
@@ -665,7 +495,6 @@ fn diff_matched_contents(
     left: &Segment,
     right: &Segment,
     options: &DiffOptions,
-    budget: &mut usize,
     edits: &mut Vec<Edit>,
     notes: &mut Notes,
 ) -> Result<(), DiffError> {
@@ -699,7 +528,6 @@ fn diff_matched_contents(
             right_children,
             &left_header.path,
             options,
-            budget,
             edits,
             notes,
         )?,
@@ -710,7 +538,6 @@ fn diff_matched_contents(
                 segment_at(right_children, depth),
                 policy,
                 options,
-                budget,
                 edits,
                 notes,
             )?;
@@ -733,7 +560,6 @@ fn diff_sibling_multiset(
     inserted: Vec<Segment>,
     policy: OrderPolicy,
     options: &DiffOptions,
-    budget: &mut usize,
     edits: &mut Vec<Edit>,
     notes: &mut Notes,
 ) -> Result<Vec<Edit>, DiffError> {
@@ -745,7 +571,7 @@ fn diff_sibling_multiset(
         pair_blocks_with_leaves(&mut pairs, deleted, inserted, policy)
     };
     for (left, right) in &pairs {
-        diff_matched_segment(left, right, options, budget, edits, notes)?;
+        diff_matched_segment(left, right, options, edits, notes)?;
     }
 
     let (deleted_blocks, deleted): (Vec<_>, Vec<_>) = deleted
@@ -988,14 +814,12 @@ fn flush_policy(
 ///
 /// `runs` holds the start index of each contiguous unmatched run; the context
 /// of every run is returned when the fallback reports anything.
-#[allow(clippy::too_many_arguments)]
 fn flush_replaced_segments(
     deleted: &mut Vec<Segment>,
     inserted: &mut Vec<Segment>,
     runs: &mut Vec<(usize, usize)>,
     policy: OrderPolicy,
     options: &DiffOptions,
-    budget: &mut usize,
     edits: &mut Vec<Edit>,
     notes: &mut Notes,
 ) -> Result<Vec<netform_ir::Path>, DiffError> {
@@ -1012,7 +836,6 @@ fn flush_replaced_segments(
         std::mem::take(inserted),
         policy,
         options,
-        budget,
         edits,
         notes,
     )?;
@@ -1662,135 +1485,6 @@ mod tests {
     }
 
     #[test]
-    fn myers_pairs_are_kept_past_the_budget() {
-        let leaves = (
-            vec![
-                cline("ntp server 192.0.2.1", 1, vec![0]),
-                cline("ip route 10.0.0.0/8 192.0.2.1 name Y", 2, vec![1]),
-            ],
-            vec![
-                cline("ip route 10.0.0.0/8 192.0.2.1 name X", 2, vec![0]),
-                cline("ntp server 192.0.2.1", 1, vec![1]),
-            ],
-        );
-        let blocks = (
-            vec![
-                cline("interface Gi1", 1, vec![0]),
-                cline(" description p", 3, vec![0, 0]),
-                cline(" shutdown", 4, vec![0, 1]),
-                cline("ntp server 192.0.2.1", 2, vec![1]),
-            ],
-            vec![
-                cline("ntp server 192.0.2.1", 2, vec![0]),
-                cline("interface Gi1", 1, vec![1]),
-                cline(" description q", 5, vec![1, 0]),
-                cline(" shutdown", 4, vec![1, 1]),
-            ],
-        );
-        let myers = matched_pairs(&compute_ops(&[1, 2], &[2, 1]).unwrap());
-        assert_eq!(myers, [(1, 0)]);
-        for (case, (a, b), budget, expected, left) in [
-            ("leaves, one cell short", &leaves, 8, [(1, 0)], 8),
-            ("leaves, every cell", &leaves, 9, [(0, 1)], 0),
-            ("blocks, a unit past their cells", &blocks, 10, [(1, 0)], 0),
-            ("blocks, ample", &blocks, 1 << 24, [(0, 1)], (1 << 24) - 16),
-        ] {
-            let mut budget = budget;
-            let pairs = prefer_shared_lines(
-                &segment_at(a, 0),
-                &segment_at(b, 0),
-                myers.clone(),
-                &default_options(),
-                &mut budget,
-            );
-            assert_eq!((pairs, budget), (expected.to_vec(), left), "{case}");
-        }
-    }
-
-    #[test]
-    fn every_level_of_a_diff_draws_on_one_budget() {
-        let a = vec![
-            cline("router bgp 1", 3, vec![0]),
-            cline(" ntp server 192.0.2.1", 1, vec![0, 0]),
-            cline(" ip route 10.0.0.0/8 192.0.2.1 name Y", 2, vec![0, 1]),
-            cline("router bgp 2", 4, vec![1]),
-            cline(" ntp server 192.0.2.1", 1, vec![1, 0]),
-            cline(" ip route 10.0.0.0/8 192.0.2.1 name Y", 2, vec![1, 1]),
-        ];
-        let b = vec![
-            cline("router bgp 1", 3, vec![0]),
-            cline(" ip route 10.0.0.0/8 192.0.2.1 name X", 2, vec![0, 0]),
-            cline(" ntp server 192.0.2.1", 1, vec![0, 1]),
-            cline("router bgp 2", 4, vec![1]),
-            cline(" ip route 10.0.0.0/8 192.0.2.1 name X", 2, vec![1, 0]),
-            cline(" ntp server 192.0.2.1", 1, vec![1, 1]),
-        ];
-        // each router's children fill 9 cells, and weighing two leaves costs nothing.
-        for (budget, left, ntp_lines) in [(18, 0, 0), (17, 8, 2)] {
-            let (mut remaining, mut edits) = (budget, Vec::new());
-            diff_segment_level(
-                &a,
-                &b,
-                &Path(Vec::new()),
-                &default_options(),
-                &mut remaining,
-                &mut edits,
-                &mut Notes::default(),
-            )
-            .unwrap();
-            let ntp = edit_texts(&edits)
-                .into_iter()
-                .filter(|text| text.contains("ntp"))
-                .count();
-            assert_eq!((remaining, ntp), (left, ntp_lines), "budget {budget}");
-        }
-    }
-
-    #[test]
-    fn a_block_pair_is_weighed_under_its_left_path_child_policy() {
-        let left = segment_at(
-            &[
-                cline("interface Gi1", 1, vec![0]),
-                cline(" description p", 3, vec![0, 0]),
-                cline(" shutdown", 4, vec![0, 1]),
-            ],
-            0,
-        );
-        let right = segment_at(
-            &[
-                cline("interface Gi1", 1, vec![1]),
-                cline(" shutdown", 4, vec![1, 0]),
-                cline(" description p", 3, vec![1, 1]),
-            ],
-            0,
-        );
-        for (unordered, shared, units) in [(None, 2, 8), (Some(0), 3, 6), (Some(1), 2, 8)] {
-            let options = DiffOptions::default().with_order_policy(OrderPolicyConfig {
-                default: OrderPolicy::Ordered,
-                overrides: unordered
-                    .map(|block| OrderPolicyOverride {
-                        context_prefix: vec![block],
-                        policy: OrderPolicy::Unordered,
-                    })
-                    .into_iter()
-                    .collect(),
-            });
-            let mut budget = 1 << 24;
-            let weight = shared_lines(
-                &Weighed::new(&left[0]),
-                &Weighed::new(&right[0]),
-                &options,
-                &mut budget,
-            );
-            assert_eq!(
-                (weight, (1 << 24) - budget),
-                (Some(shared), units),
-                "unordered at {unordered:?}"
-            );
-        }
-    }
-
-    #[test]
     fn build_segments_groups_same_root() {
         let v = view(vec![
             cline("interface Eth1", 100, vec![0]),
@@ -2298,14 +1992,14 @@ mod tests {
 
         assert_eq!(result.edits.len(), 2, "{:?}", result.edits);
         assert!(
-            matches!(&result.edits[0], Edit::Delete { lines, .. }
-                if lines.len() == 1 && lines[0].text == "set system host-name edge-1"),
+            matches!(&result.edits[0], Edit::Insert { lines, .. }
+                if lines.len() == 1 && lines[0].text == "set system domain-name example.com"),
             "{:?}",
             result.edits[0]
         );
         assert!(
-            matches!(&result.edits[1], Edit::Insert { lines, .. }
-                if lines.len() == 1 && lines[0].text == "set system host-name edge-1"),
+            matches!(&result.edits[1], Edit::Delete { lines, .. }
+                if lines.len() == 1 && lines[0].text == "set system domain-name example.com"),
             "{:?}",
             result.edits[1]
         );
@@ -2764,8 +2458,8 @@ mod tests {
                 &result.edits[..],
                 [
                     Edit::Replace { .. },
-                    Edit::Delete { .. },
-                    Edit::Insert { .. }
+                    Edit::Insert { .. },
+                    Edit::Delete { .. }
                 ]
             ),
             "the header change and the reorder the override makes significant: {:?}",

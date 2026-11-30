@@ -681,6 +681,16 @@ fn an_unchanged_sibling_stays_paired_whichever_file_comes_first() {
             ],
         ),
         (
+            "hostname beside timezone inside a block",
+            netform_dialects::fortios::parse,
+            "config system global\n    set hostname \"X\"\n    set timezone 26\nend\n",
+            "config system global\n    set timezone 26\n    set hostname \"Y\"\nend\n",
+            &[
+                ("delete", "    set hostname \"X\""),
+                ("insert", "    set hostname \"Y\""),
+            ],
+        ),
+        (
             "two key matches beat one identical",
             netform_dialects::iosxe::parse,
             "ip route 10.0.0.0 255.0.0.0 192.0.2.1 name X\nntp server 192.0.2.1\nhostname r1\n",
@@ -700,15 +710,17 @@ fn an_unchanged_sibling_stays_paired_whichever_file_comes_first() {
             &[("delete", "hostname r1"), ("insert", "hostname r1")],
         ),
         (
-            "a block sharing two lines outweighs an identical leaf",
+            "an identical leaf pairs before a block sharing two lines",
             netform_dialects::iosxe::parse,
             "interface Gi0/1\n description x\n shutdown\nhostname r1\n",
             "hostname r1\ninterface Gi0/1\n description y\n shutdown\n",
             &[
-                ("delete", "hostname r1"),
-                ("insert", "hostname r1"),
-                ("replace", " description x"),
-                ("replace", " description y"),
+                ("delete", "interface Gi0/1"),
+                ("delete", " description x"),
+                ("delete", " shutdown"),
+                ("insert", "interface Gi0/1"),
+                ("insert", " description y"),
+                ("insert", " shutdown"),
             ],
         ),
         (
