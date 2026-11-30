@@ -98,7 +98,7 @@ options:
 - `--trim-trailing-whitespace`: drop trailing whitespace in comparison view
 - `--normalize-leading-whitespace`: normalize indentation in comparison view
 - `--json`: print machine-readable `Diff` json instead of a report
-- `--plan-json`: print machine-readable `Plan` json instead of a report; wins over `--json` when both are given
+- `--plan-json`: print machine-readable `Plan` json instead of a report; it cannot be combined with `--json`, and passing both is a usage error (exit 2)
 - `--color` / `--no-color`: force or disable colored output. only the unified report is colored. without either flag, colors are on only when stdout is a TTY; a non-empty `NO_COLOR` environment variable disables them, and `--color` overrides it
 - `--no-exit-code`: exit 0 even when configs differ (by default, config-diff exits 1 on drift, like `diff(1)`). exit 2 means an I/O, diff or serialization error, or a usage error such as an unknown flag, and is never suppressed
 

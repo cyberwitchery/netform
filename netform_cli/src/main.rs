@@ -20,10 +20,13 @@ struct Cli {
     file_a: PathBuf,
     file_b: PathBuf,
 
+    /// print machine-readable diff json instead of a report.
     #[arg(long)]
     json: bool,
 
-    #[arg(long)]
+    /// print machine-readable plan json instead of a report.  cannot be
+    /// combined with --json.
+    #[arg(long, conflicts_with = "json")]
     plan_json: bool,
 
     #[arg(long)]

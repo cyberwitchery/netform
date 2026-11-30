@@ -702,6 +702,26 @@ fn config_diff_policy_override_invalid_format_fails() {
 }
 
 #[test]
+fn config_diff_rejects_json_with_plan_json() {
+    let path = temp_file_path("json-plan-json");
+    fs::write(&path, "hostname router\n").expect("write file");
+
+    for args in [["--json", "--plan-json"], ["--plan-json", "--json"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_config-diff"))
+            .args(args)
+            .arg(&path)
+            .arg(&path)
+            .output()
+            .expect("run config-diff with --json and --plan-json");
+
+        assert_eq!(output.status.code(), Some(2), "{args:?}: usage error");
+        assert!(output.stdout.is_empty(), "{args:?}: no output");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("cannot be used with"), "{args:?}: {stderr}");
+    }
+}
+
+#[test]
 fn config_diff_auto_dialect_agreement_no_warning() {
     // both files are clearly Junos — no warning should appear.
     let left = temp_file_path("left-agree-junos");
