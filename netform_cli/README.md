@@ -34,8 +34,9 @@ $ echo $?
 ```
 
 config-diff exits 0 when the configs match, 1 when they differ (like `diff(1)`) and 2 on an error.
-`--no-exit-code` turns the 1 into a 0. `--format markdown` prints a markdown report, `--json` and
-`--plan-json` print `diff.json` and `plan.json`, and `config-diff --help` lists every option.
+`--no-exit-code` turns the 1 into a 0. `--format markdown` prints a markdown report, `--json`
+prints `diff.json` and `--plan-json` prints `plan.json` (passing both is an error), and
+`config-diff --help` lists every option.
 
 ## docs
 

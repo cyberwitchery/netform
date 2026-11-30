@@ -12,6 +12,7 @@
 - `plan.schema.json` now accepts the `diff_unreliable_region` finding `--plan-json` reports for a block nested under 127 or more blocks whose lines differ. a plan finding's `code` could only be `missing_anchor`, so such a plan failed validation against it
 - `config-diff --help` now says that exit code 2 also covers diff errors and usage errors such as an unknown flag, not only I/O and serialization errors. the exit codes themselves are unchanged
 - `BlockNode.kind_label`, `TriviaKind::Unknown` and `DocumentMetadata.source_name` are removed from `netform_ir`. no parser set them, so a parsed document never had a kind label, `Unknown` trivia or a source name. the diff's `unknown_unparsed_construct` warning for a block labelled `"unknown"`, which only a hand-built document could have, is removed with them. parse findings are still reported under that code, and `config-diff` output is unchanged
+- `config-diff --json --plan-json` is now a usage error that exits 2. `--plan-json` used to win silently, so the diff json asked for was never printed
 - `netform_diff::NormalizeOptions` is renamed to `netform_diff::DiffOptions`, since it picks the order policy as well as the normalization steps. `NormalizeOptions` stays as a deprecated alias of `DiffOptions`, so code that names it still compiles, with a deprecation warning
 
 ## [0.10.3] - 2026-11-04
@@ -149,7 +150,7 @@
 - added `netform_ir::classify_ios_like_trivia` and `netform_ir::parse_ios_like_parts` — shared trivia classification and line tokenization for IOS-like dialects, replacing identical copies in the EOS and IOS XE dialect crates
 - made `netform_ir::count_indent` public so `netform_diff` can reuse it instead of maintaining a duplicate `count_indent_columns`
 - added `netform_ir::ios_like_key_hint` — shared key-hint derivation for IOS-like dialects, replacing identical copies in the EOS and IOS XE dialect crates
-- `config-diff` now uses differentiated exit codes following `diff(1)` convention: 0 = no differences, 1 = differences found, 2 = error (I/O, serialization); `--no-exit-code` suppresses exit 1 but not exit 2
+- `config-diff` now exits 2 on an error (I/O, serialization) instead of 1, following `diff(1)` convention, so an error is no longer mistaken for differences found; `--no-exit-code` suppresses exit 1 but not exit 2
 
 ## [0.3.0] - 2026-04-16
 
