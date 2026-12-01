@@ -11,6 +11,6 @@
   "expected": {
     "has_changes": false,
     "edits": [],
-    "finding_codes": ["ambiguous_key_match"]
+    "finding_codes": []
   }
 }

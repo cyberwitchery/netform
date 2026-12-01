@@ -2,73 +2,30 @@ use std::collections::{HashMap, HashSet};
 
 use netform_ir::{Document, Path, Span};
 
-use crate::flatten::{Cut, MAX_NESTING_DEPTH, content_counts, extracted_key_counts};
+use crate::engine::DiffComputation;
+use crate::flatten::{Cut, MAX_NESTING_DEPTH};
 use crate::model::{
     ComparisonView, DiffLine, Edit, EditAnchor, Finding, FindingLevel, finding_code,
 };
 
 #[derive(Debug)]
 pub(crate) struct DiffContext {
-    ambiguous_content_keys: HashMap<u64, (usize, usize)>,
-    ambiguous_extracted_keys: HashMap<String, (usize, usize)>,
-    content_key_first_index: HashMap<u64, usize>,
-    extracted_key_first_index: HashMap<String, usize>,
     a_span_line_first_index: HashMap<usize, usize>,
     b_span_line_first_index: HashMap<usize, usize>,
 }
 
 impl DiffContext {
     pub(crate) fn from_views(a: &ComparisonView, b: &ComparisonView) -> Self {
-        let a_counts = content_counts(a);
-        let b_counts = content_counts(b);
-        let a_extracted_counts = extracted_key_counts(a);
-        let b_extracted_counts = extracted_key_counts(b);
-
-        let mut ambiguous_content_keys = HashMap::new();
-        for (key, a_count) in &a_counts {
-            if *a_count > 1
-                && let Some(b_count) = b_counts.get(key)
-                && *b_count > 1
-            {
-                ambiguous_content_keys.insert(*key, (*a_count, *b_count));
+        let first_index = |view: &ComparisonView| {
+            let mut index: HashMap<usize, usize> = HashMap::new();
+            for (idx, line) in view.lines.iter().enumerate() {
+                index.entry(line.span.line).or_insert(idx);
             }
-        }
-
-        let mut ambiguous_extracted_keys = HashMap::new();
-        for (key, a_count) in &a_extracted_counts {
-            if *a_count > 1
-                && let Some(b_count) = b_extracted_counts.get(key)
-                && *b_count > 1
-            {
-                ambiguous_extracted_keys.insert(key.clone(), (*a_count, *b_count));
-            }
-        }
-
-        let mut content_key_first_index: HashMap<u64, usize> = HashMap::new();
-        let mut extracted_key_first_index: HashMap<String, usize> = HashMap::new();
-        let mut a_span_line_first_index: HashMap<usize, usize> = HashMap::new();
-        for (idx, line) in a.lines.iter().enumerate() {
-            content_key_first_index
-                .entry(line.content_key)
-                .or_insert(idx);
-            if let Some(hint) = &line.key_hint {
-                extracted_key_first_index.entry(hint.clone()).or_insert(idx);
-            }
-            a_span_line_first_index.entry(line.span.line).or_insert(idx);
-        }
-
-        let mut b_span_line_first_index: HashMap<usize, usize> = HashMap::new();
-        for (idx, line) in b.lines.iter().enumerate() {
-            b_span_line_first_index.entry(line.span.line).or_insert(idx);
-        }
-
+            index
+        };
         Self {
-            ambiguous_content_keys,
-            ambiguous_extracted_keys,
-            content_key_first_index,
-            extracted_key_first_index,
-            a_span_line_first_index,
-            b_span_line_first_index,
+            a_span_line_first_index: first_index(a),
+            b_span_line_first_index: first_index(b),
         }
     }
 }
@@ -262,7 +219,7 @@ pub(crate) fn collect_findings(
     a_view: &ComparisonView,
     b_view: &ComparisonView,
     ctx: &DiffContext,
-    fallback_contexts: &[Path],
+    computation: &DiffComputation,
     truncated: &[TruncatedRegion],
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
@@ -280,9 +237,8 @@ pub(crate) fn collect_findings(
         &ctx.b_span_line_first_index,
         &mut findings,
     );
-    collect_ambiguity_findings(a_view, ctx, &mut findings);
-    collect_extracted_key_ambiguity_findings(a_view, ctx, &mut findings);
-    collect_fallback_alignment_findings(fallback_contexts, &mut findings);
+    collect_ambiguity_findings(a_view, &computation.guessed_pairs, &mut findings);
+    collect_fallback_alignment_findings(&computation.fallback_contexts, &mut findings);
     collect_truncation_findings(truncated, &mut findings);
     findings.sort_by(|a, b| {
         let ap = a.path.as_ref().map(|p| p.0.as_slice()).unwrap_or(&[]);
@@ -290,43 +246,6 @@ pub(crate) fn collect_findings(
         (a.message.as_str(), ap).cmp(&(b.message.as_str(), bp))
     });
     findings
-}
-
-fn push_ambiguity_finding(
-    anchor: Option<&crate::model::ComparisonLine>,
-    message: String,
-    out: &mut Vec<Finding>,
-) {
-    out.push(Finding {
-        code: finding_code::AMBIGUOUS_KEY_MATCH.to_string(),
-        level: FindingLevel::Warning,
-        message,
-        path: anchor.map(|line| line.path.clone()),
-        span: anchor.map(|line| line.span.clone()),
-    });
-}
-
-fn collect_extracted_key_ambiguity_findings(
-    a_view: &ComparisonView,
-    ctx: &DiffContext,
-    out: &mut Vec<Finding>,
-) {
-    let mut entries: Vec<_> = ctx.ambiguous_extracted_keys.iter().collect();
-    entries.sort_by_key(|&(k, _)| k);
-    for (key, &(left_count, right_count)) in entries {
-        let anchor = ctx
-            .extracted_key_first_index
-            .get(key)
-            .and_then(|&idx| a_view.lines.get(idx));
-        push_ambiguity_finding(
-            anchor,
-            format!(
-                "ambiguous extracted key `{}` appears {}x on left and {}x on right",
-                key, left_count, right_count
-            ),
-            out,
-        );
-    }
 }
 
 fn collect_parse_findings(
@@ -351,24 +270,32 @@ fn collect_parse_findings(
     }
 }
 
-fn collect_ambiguity_findings(a_view: &ComparisonView, ctx: &DiffContext, out: &mut Vec<Finding>) {
-    let mut entries: Vec<_> = ctx.ambiguous_content_keys.iter().collect();
-    entries.sort_unstable_by_key(|&(&k, _)| k);
-    for (&key, &(left_count, right_count)) in entries {
-        let anchor = ctx
-            .content_key_first_index
-            .get(&key)
-            .and_then(|&idx| a_view.lines.get(idx));
-        push_ambiguity_finding(
-            anchor,
-            format!(
-                "ambiguous content key {} appears {}x on left and {}x on right",
-                crate::util::key_label(Some(key)),
-                left_count,
-                right_count
+/// one warning for each left sibling the engine paired with one of several candidates
+/// sharing its key, at its path.
+fn collect_ambiguity_findings(a_view: &ComparisonView, guessed: &[Path], out: &mut Vec<Finding>) {
+    if guessed.is_empty() {
+        return;
+    }
+    let mut lines: HashMap<&Path, &crate::model::ComparisonLine> = HashMap::new();
+    for line in &a_view.lines {
+        lines.entry(&line.path).or_insert(line);
+    }
+    let mut seen = HashSet::new();
+    for path in guessed {
+        if !seen.insert(path) {
+            continue;
+        }
+        let line = lines.get(path);
+        out.push(Finding {
+            code: finding_code::AMBIGUOUS_KEY_MATCH.to_string(),
+            level: FindingLevel::Warning,
+            message: format!(
+                "`{}` was paired with one of several siblings that share its key; which one is a guess",
+                line.map_or("", |line| line.original.trim())
             ),
-            out,
-        );
+            path: Some(path.clone()),
+            span: line.map(|line| line.span.clone()),
+        });
     }
 }
 
@@ -415,23 +342,6 @@ mod tests {
     use crate::model::ComparisonLine;
     use netform_ir::{ParseFinding, Span, TriviaKind};
 
-    fn make_line(content_key: u64, key_hint: Option<&str>) -> ComparisonLine {
-        ComparisonLine {
-            content_key,
-            occurrence_key: content_key,
-            key_hint: key_hint.map(|s| s.to_string()),
-            normalized: format!("line-{content_key}"),
-            original: format!("line-{content_key}"),
-            path: Path(vec![0]),
-            span: Span {
-                line: 1,
-                start_byte: 0,
-                end_byte: 1,
-            },
-            trivia: TriviaKind::Content,
-        }
-    }
-
     fn line_at(content_key: u64, span_line: usize, path: Vec<usize>) -> ComparisonLine {
         ComparisonLine {
             content_key,
@@ -454,58 +364,6 @@ mod tests {
     }
 
     #[test]
-    fn from_views_detects_content_key_ambiguity() {
-        let a = make_view(vec![
-            make_line(1, None),
-            make_line(1, None),
-            make_line(2, None),
-        ]);
-        let b = make_view(vec![make_line(1, None), make_line(1, None)]);
-
-        let ctx = DiffContext::from_views(&a, &b);
-
-        assert_eq!(ctx.ambiguous_content_keys.len(), 1);
-        assert_eq!(ctx.ambiguous_content_keys[&1], (2, 2));
-    }
-
-    #[test]
-    fn from_views_ignores_single_side_duplicates() {
-        let a = make_view(vec![make_line(1, None), make_line(1, None)]);
-        let b = make_view(vec![make_line(1, None)]);
-
-        let ctx = DiffContext::from_views(&a, &b);
-
-        assert!(ctx.ambiguous_content_keys.is_empty());
-    }
-
-    #[test]
-    fn from_views_detects_extracted_key_ambiguity() {
-        let a = make_view(vec![
-            make_line(10, Some("interface:Eth1")),
-            make_line(20, Some("interface:Eth1")),
-        ]);
-        let b = make_view(vec![
-            make_line(30, Some("interface:Eth1")),
-            make_line(40, Some("interface:Eth1")),
-        ]);
-
-        let ctx = DiffContext::from_views(&a, &b);
-
-        assert_eq!(ctx.ambiguous_extracted_keys.len(), 1);
-        assert_eq!(ctx.ambiguous_extracted_keys["interface:Eth1"], (2, 2));
-    }
-
-    #[test]
-    fn from_views_no_extracted_ambiguity_when_unique() {
-        let a = make_view(vec![make_line(10, Some("interface:Eth1"))]);
-        let b = make_view(vec![make_line(30, Some("interface:Eth1"))]);
-
-        let ctx = DiffContext::from_views(&a, &b);
-
-        assert!(ctx.ambiguous_extracted_keys.is_empty());
-    }
-
-    #[test]
     fn fallback_alignment_findings_emitted_per_context() {
         let contexts = vec![Path(vec![0]), Path(vec![1, 2])];
         let mut out = Vec::new();
@@ -519,46 +377,6 @@ mod tests {
         );
         assert_eq!(out[0].path.as_ref().unwrap().0, vec![0]);
         assert_eq!(out[1].path.as_ref().unwrap().0, vec![1, 2]);
-    }
-
-    #[test]
-    fn ambiguity_findings_include_counts() {
-        let a = make_view(vec![make_line(1, None), make_line(1, None)]);
-        let b = make_view(vec![
-            make_line(1, None),
-            make_line(1, None),
-            make_line(1, None),
-        ]);
-        let ctx = DiffContext::from_views(&a, &b);
-        let mut out = Vec::new();
-
-        collect_ambiguity_findings(&a, &ctx, &mut out);
-
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].code, finding_code::AMBIGUOUS_KEY_MATCH);
-        assert!(out[0].message.contains("2x on left"));
-        assert!(out[0].message.contains("3x on right"));
-        assert!(out[0].path.is_some());
-    }
-
-    #[test]
-    fn extracted_key_ambiguity_findings_include_key_name() {
-        let a = make_view(vec![
-            make_line(10, Some("bgp:65000")),
-            make_line(20, Some("bgp:65000")),
-        ]);
-        let b = make_view(vec![
-            make_line(30, Some("bgp:65000")),
-            make_line(40, Some("bgp:65000")),
-        ]);
-        let ctx = DiffContext::from_views(&a, &b);
-        let mut out = Vec::new();
-
-        collect_extracted_key_ambiguity_findings(&a, &ctx, &mut out);
-
-        assert_eq!(out.len(), 1);
-        assert!(out[0].message.contains("bgp:65000"));
-        assert!(out[0].message.contains("ambiguous extracted key"));
     }
 
     #[test]
@@ -621,9 +439,12 @@ mod tests {
         let a_view = make_view(vec![]);
         let b_view = make_view(vec![]);
         let ctx = DiffContext::from_views(&a_view, &b_view);
-        let contexts = vec![Path(vec![1]), Path(vec![0])];
+        let computation = DiffComputation {
+            fallback_contexts: vec![Path(vec![1]), Path(vec![0])],
+            ..Default::default()
+        };
 
-        let findings = collect_findings(&a_doc, &b_doc, &a_view, &b_view, &ctx, &contexts, &[]);
+        let findings = collect_findings(&a_doc, &b_doc, &a_view, &b_view, &ctx, &computation, &[]);
 
         assert_eq!(findings.len(), 2);
         assert_eq!(findings[0].path.as_ref().unwrap().0, vec![0]);

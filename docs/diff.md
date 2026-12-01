@@ -70,10 +70,14 @@ what each reports, the same at the top level and inside blocks:
 | a line moves into a sibling block | deleted under one, inserted under the other | same | same |
 | a repeated identical line gains or loses a copy | one insert or one delete | same | same |
 
-a key that appears more than once on both sides also gets an `ambiguous_key_match` finding. keys are
-counted within one parent block, except a block header's key hint, which is counted across the whole
-file, so FortiOS `edit 1` under both `config firewall policy` and `config firewall address` gets the
-finding under every policy.
+findings mark where the engine guesses, at the path of the left-hand sibling concerned, the same at
+the top level and inside blocks. a pairing the rule forces is not a guess: an identical pair, a key
+that occurs once in its gap on each side, a run with only deletes or only inserts. where the engine
+picks one of several candidates that would give different edits, the sibling it paired gets an
+`ambiguous_key_match` warning: under `ordered`, a pair on key whose key occurs more than once in its
+gap (below) on either side; under `unordered` and `keyed-stable`, a pair of differing siblings where
+the candidates that share their key differ on either side. with the generic dialect, `r / 1 / r / 2`
+against `r / 3 / r / 4` (each `r` a block with one child) gets one on each `r`, under every policy.
 
 under `ordered`, siblings the rule below leaves unpaired are compared once more, run by run, by a
 fallback that may pair them out of order: a block with another of its header, or a line with a line
@@ -200,9 +204,8 @@ report prints them as `at key 0x…`. like the keys above they can change betwee
 codes. each has a `code`, a `level` (`warning` or `info`), a `message` and, where it has them, a
 `path` and a `span`.
 
-- `ambiguous_key_match` (diff.json): a key appears more than once on both sides, so which copy
-  paired with which may be a guess. a block header's key hint counts across the whole file (see
-  order policy).
+- `ambiguous_key_match` (diff.json): a left-hand sibling, at any depth, that the engine paired with
+  one of several candidates sharing its key that would give different edits (see order policy).
 - `unknown_unparsed_construct` (diff.json): a parse finding, below.
 - `diff_unreliable_region` (diff.json and plan.json): in diff.json, a left-hand sibling of an
   `ordered` level, at any depth, that the fallback paired after the in-order rule left it unpaired

@@ -429,24 +429,6 @@ fn key_material_for_line(
     }
 }
 
-pub(crate) fn content_counts(view: &ComparisonView) -> HashMap<u64, usize> {
-    let mut counts = HashMap::new();
-    for line in &view.lines {
-        *counts.entry(line.content_key).or_insert(0usize) += 1;
-    }
-    counts
-}
-
-pub(crate) fn extracted_key_counts(view: &ComparisonView) -> HashMap<String, usize> {
-    let mut counts = HashMap::new();
-    for line in &view.lines {
-        if let Some(hint) = &line.key_hint {
-            *counts.entry(hint.clone()).or_insert(0usize) += 1;
-        }
-    }
-    counts
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -606,54 +588,6 @@ mod tests {
         assert_eq!(view.lines[1].path, Path(vec![0, 0]));
         assert_eq!(view.lines[2].normalized, "end");
         assert_eq!(view.lines[2].path, Path(vec![0, 1]));
-    }
-
-    #[test]
-    fn content_counts_aggregates_correctly() {
-        let doc = parse_generic("permit any\npermit any\ndeny all\n");
-        let view = build_comparison_view(&doc, &default_opts());
-        let counts = content_counts(&view);
-
-        let permit_key = view.lines[0].content_key;
-        let deny_key = view.lines[2].content_key;
-
-        assert_eq!(counts[&permit_key], 2);
-        assert_eq!(counts[&deny_key], 1);
-    }
-
-    #[test]
-    fn extracted_key_counts_aggregates_hints() {
-        let mut doc = Document::default();
-
-        for i in 0..3 {
-            doc.insert_root(Node::Block(BlockNode {
-                header: LineNode {
-                    raw: format!("block {i}"),
-                    line_ending: "\n".to_string(),
-                    span: dummy_span(i + 1),
-                    parsed: None,
-                    key_hint: Some("stanza:X".to_string()),
-                    trivia: TriviaKind::Content,
-                },
-                children: Vec::new(),
-                footer: None,
-            }));
-        }
-
-        doc.insert_root(Node::Line(LineNode {
-            raw: "no hint".to_string(),
-            line_ending: "\n".to_string(),
-            span: dummy_span(4),
-            parsed: None,
-            key_hint: None,
-            trivia: TriviaKind::Content,
-        }));
-
-        let view = build_comparison_view(&doc, &default_opts());
-        let counts = extracted_key_counts(&view);
-
-        assert_eq!(counts.len(), 1);
-        assert_eq!(counts["stanza:X"], 3);
     }
 
     #[test]

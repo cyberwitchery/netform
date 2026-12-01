@@ -73,23 +73,13 @@ fn block_aware_diff_only_reports_changed_children() {
 }
 
 #[test]
-fn ambiguous_duplicate_lines_create_findings() {
+fn identical_duplicate_lines_raise_no_finding() {
     let a = parse_generic("line\nline\nline\n");
     let b = parse_generic("line\nline\nline\n");
 
     let diff = diff_documents(&a, &b, DiffOptions::default()).unwrap();
     assert!(!diff.has_changes);
-    let [finding] = &diff.findings[..] else {
-        panic!("expected one finding, got {:?}", diff.findings);
-    };
-    assert_eq!(finding.code, crate::finding_code::AMBIGUOUS_KEY_MATCH);
-    assert!(
-        finding
-            .message
-            .ends_with("appears 3x on left and 3x on right"),
-        "{}",
-        finding.message
-    );
+    assert!(diff.findings.is_empty(), "{:?}", diff.findings);
 }
 
 #[test]
@@ -800,25 +790,37 @@ fn receives_key_hints_from_dialect_documents() {
 }
 
 #[test]
-fn emits_finding_for_ambiguous_extracted_stanza_keys() {
-    let a =
-        parse_iosxe("interface Ethernet1\n  description a\ninterface Ethernet1\n  description b\n");
-    let b =
-        parse_iosxe("interface Ethernet1\n  description a\ninterface Ethernet1\n  description c\n");
+fn a_repeated_stanza_key_is_a_guess_only_where_its_candidates_differ() {
+    let keyed_stable = |left: &str, right: &str| {
+        let diff = diff_documents(
+            &parse_iosxe(left),
+            &parse_iosxe(right),
+            DiffOptions::default().with_order_policy(OrderPolicyConfig {
+                default: OrderPolicy::KeyedStable,
+                overrides: Vec::new(),
+            }),
+        )
+        .unwrap();
+        findings_at(&diff, crate::finding_code::AMBIGUOUS_KEY_MATCH)
+    };
+    let first = "interface Ethernet1\n  description a\n";
+    let second = |text: &str| format!("interface Ethernet1\n  description {text}\n");
 
-    let diff = diff_documents(
-        &a,
-        &b,
-        DiffOptions::default().with_order_policy(OrderPolicyConfig {
-            default: OrderPolicy::KeyedStable,
-            overrides: Vec::new(),
-        }),
-    )
-    .unwrap();
-
-    assert!(diff.findings.iter().any(|f| {
-        f.code == "ambiguous_key_match" && f.message.contains("ambiguous extracted key")
-    }));
+    // the identical pair leaves one candidate a side, so the other pair is forced.
+    assert_eq!(
+        keyed_stable(
+            &format!("{first}{}", second("b")),
+            &format!("{first}{}", second("c"))
+        ),
+        Vec::<Path>::new()
+    );
+    assert_eq!(
+        keyed_stable(
+            &format!("{}{}", second("a"), second("b")),
+            &format!("{}{}", second("c"), second("d"))
+        ),
+        vec![Path(vec![0]), Path(vec![1])]
+    );
 }
 
 // three-policy comparison tests on parsed documents; see the view-level
@@ -1466,44 +1468,89 @@ fn a_document_serialized_before_dialect_properties_fails_to_load() {
     }
 }
 
-/// the cases of #177, each at the top level and inside a block.
-const ISSUE_177_CASES: [(&str, &str, &str); 4] = [
-    ("pure insert", "a\nx\nx\nb\n", "a\nx\nx\nb\nc\n"),
-    ("pure delete", "a\nx\nx\nb\nc\n", "a\nx\nx\nb\n"),
-    ("reorder", "a 1\nb 2\nc 3\nd 4\n", "d 4\nb 2\nc 3\na 1\n"),
-    ("unique-key change in place", "a 1\nb 2\n", "a 1\nb 3\n"),
-];
-
-fn inside_a_block(config: &str) -> String {
-    std::iter::once("blk\n".to_string())
-        .chain(config.lines().map(|line| format!(" {line}\n")))
+fn findings_at(diff: &Diff, code: &str) -> Vec<Path> {
+    diff.findings
+        .iter()
+        .filter(|finding| finding.code == code)
+        .filter_map(|finding| finding.path.clone())
         .collect()
 }
 
+const POLICIES: [OrderPolicy; 3] = [
+    OrderPolicy::Ordered,
+    OrderPolicy::Unordered,
+    OrderPolicy::KeyedStable,
+];
+
+/// each case at the top level and inside a block, with the paths of the block's children.
+fn at_both_depths(left: &str, right: &str) -> [(&'static str, String, String, Vec<usize>); 2] {
+    let nested = |config: &str| -> String {
+        std::iter::once("blk\n".to_string())
+            .chain(config.lines().map(|line| format!(" {line}\n")))
+            .collect()
+    };
+    [
+        ("top level", left.to_string(), right.to_string(), Vec::new()),
+        ("nested", nested(left), nested(right), vec![0]),
+    ]
+}
+
+fn diff_generic(left: &str, right: &str, policy: OrderPolicy) -> Diff {
+    diff_documents(
+        &parse_generic(left),
+        &parse_generic(right),
+        with_policy(policy, Vec::new()),
+    )
+    .unwrap()
+}
+
+/// the cases of #177 where pairing is forced, and some more.
 #[test]
-fn a_change_the_fallback_pairs_nothing_in_is_not_flagged_at_any_depth_under_any_policy() {
-    for policy in [
-        OrderPolicy::Ordered,
-        OrderPolicy::Unordered,
-        OrderPolicy::KeyedStable,
-    ] {
-        for (name, left, right) in ISSUE_177_CASES {
-            for (depth, left, right) in [
-                ("top level", left.to_string(), right.to_string()),
-                ("nested", inside_a_block(left), inside_a_block(right)),
-            ] {
-                let diff = diff_documents(
-                    &parse_generic(&left),
-                    &parse_generic(&right),
-                    with_policy(policy, Vec::new()),
-                )
-                .unwrap();
-                assert_eq!(
-                    unreliable_regions(&diff),
-                    Vec::<Path>::new(),
-                    "{policy:?}, {name}, {depth}"
-                );
+fn a_forced_pairing_raises_neither_finding_at_any_depth_under_any_policy() {
+    let cases = [
+        ("pure insert", "a\nx\nx\nb\n", "a\nx\nx\nb\nc\n"),
+        ("pure delete", "a\nx\nx\nb\nc\n", "a\nx\nx\nb\n"),
+        ("reorder", "a 1\nb 2\nc 3\nd 4\n", "d 4\nb 2\nc 3\na 1\n"),
+        ("a changed line", "a 1\nb 2\n", "a 1\nb 3\n"),
+        ("unique-key change in place", "r\n 1\ns\n", "r\n 2\ns\n"),
+        ("identical repeats", "r\n 1\nr\n 1\n", "r\n 1\nr\n 1\ns\n"),
+    ];
+    for policy in POLICIES {
+        for (name, left, right) in cases {
+            for (depth, left, right, _) in at_both_depths(left, right) {
+                let diff = diff_generic(&left, &right, policy);
+                for code in [
+                    crate::finding_code::AMBIGUOUS_KEY_MATCH,
+                    crate::finding_code::DIFF_UNRELIABLE_REGION,
+                ] {
+                    assert_eq!(
+                        findings_at(&diff, code),
+                        Vec::<Path>::new(),
+                        "{policy:?}, {name}, {depth}: {code}"
+                    );
+                }
             }
+        }
+    }
+}
+
+/// #177's third case: a key repeated in a gap, its siblings changed on both sides.
+#[test]
+fn a_repeated_key_whose_siblings_change_on_both_sides_is_a_guess_at_any_depth_under_any_policy() {
+    for policy in POLICIES {
+        for (depth, left, right, prefix) in at_both_depths("r\n 1\nr\n 2\n", "r\n 3\nr\n 4\n") {
+            let diff = diff_generic(&left, &right, policy);
+            let at = |index: usize| Path([prefix.clone(), vec![index]].concat());
+            assert_eq!(
+                findings_at(&diff, crate::finding_code::AMBIGUOUS_KEY_MATCH),
+                vec![at(0), at(1)],
+                "{policy:?}, {depth}"
+            );
+            assert_eq!(
+                findings_at(&diff, crate::finding_code::DIFF_UNRELIABLE_REGION),
+                Vec::<Path>::new(),
+                "{policy:?}, {depth}"
+            );
         }
     }
 }

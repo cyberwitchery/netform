@@ -299,9 +299,9 @@ fn every_edit_action_and_finding_kind_validates() {
             "interface Ethernet2\n description b\n".into(),
         ),
         (
-            "repeated line",
-            "logging host 1\nlogging host 1\nhostname a\n".into(),
-            "logging host 1\nlogging host 1\nhostname b\n".into(),
+            "repeated header",
+            "logging\n host 1\nlogging\n host 2\n".into(),
+            "logging\n host 3\nlogging\n host 4\n".into(),
         ),
         (
             "orphan line",
