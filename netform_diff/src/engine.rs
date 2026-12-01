@@ -317,35 +317,103 @@ fn pair_in_order(a: &[Segment], b: &[Segment]) -> Result<Vec<(usize, usize)>, Di
 /// identical pairs. among pairings that tie on all three, it takes, from the first siblings
 /// on, a pair where it can, else skips a sibling of `a` before one of `b`.
 ///
-/// a pairing with the most identical pairs leaves at most as many siblings unpaired as a
-/// longest identical pairing, so it never strays from the diagonal further than that
-/// pairing's edits allow: the search covers that band of diagonals only, in time and memory
-/// proportional to its cells, two bits each.
+/// every pairing it can take is a longest identical pairing plus pairs on key, so an
+/// identical pair that all longest identical pairings share is in it. the level splits at
+/// those pairs into segments that `pair_segment` searches one at a time: the score adds up
+/// over them, and so does the order of the choices that break a tie.
 fn pair_identical_then_keyed(
     a: &[Segment],
     b: &[Segment],
     a_ids: &[u64],
     b_ids: &[u64],
 ) -> Result<Vec<(usize, usize)>, DiffError> {
-    const PAIR: u8 = 0;
-    const SKIP_LEFT: u8 = 1;
-    const SKIP_RIGHT: u8 = 2;
-    const IDENTICAL: u128 = 1 << 96;
-    const KEYED: u128 = 1 << 64;
-
-    // a sibling whose key the other side lacks can never pair. the search runs from the
-    // last siblings to the first, so reading its choices back starts at the first.
+    // a sibling whose key the other side lacks can never pair.
     let keyed = |side: &[Segment], other: &[Segment]| -> Vec<usize> {
         let other = other
             .iter()
             .map(|segment| segment.segment_key)
             .collect::<std::collections::HashSet<_>>();
         (0..side.len())
-            .rev()
             .filter(|&index| other.contains(&side[index].segment_key))
             .collect()
     };
     let (a_index, b_index) = (keyed(a, b), keyed(b, a));
+    let partnered = |index: &[usize], ids: &[u64], other: &[u64]| -> Vec<usize> {
+        let other = other.iter().collect::<std::collections::HashSet<_>>();
+        (0..index.len())
+            .filter(|&at| other.contains(&ids[index[at]]))
+            .collect()
+    };
+    let (a_partnered, b_partnered) = (
+        partnered(&a_index, a_ids, b_ids),
+        partnered(&b_index, b_ids, a_ids),
+    );
+
+    // the shared identical pairs are found on the siblings that have an identical partner.
+    // where that is every sibling, the search for them covers the band `pair_segment` would,
+    // so the level is searched whole.
+    let forced = if a_partnered.len() < a_index.len() || b_partnered.len() < b_index.len() {
+        let same = |index: &[usize], ids: &[u64], at: &[usize]| {
+            at.iter().map(|&p| ids[index[p]]).collect::<Vec<_>>()
+        };
+        forced_pairs(
+            &same(&a_index, a_ids, &a_partnered),
+            &same(&b_index, b_ids, &b_partnered),
+        )
+        .into_iter()
+        .map(|(x, y)| (a_partnered[x], b_partnered[y]))
+        .collect()
+    } else {
+        Vec::new()
+    };
+
+    let mut pairs = Vec::with_capacity(a_index.len().min(b_index.len()));
+    let (mut a_from, mut b_from) = (0, 0);
+    for (x, y) in forced
+        .into_iter()
+        .chain(std::iter::once((a_index.len(), b_index.len())))
+    {
+        pairs.extend(pair_segment(
+            a,
+            b,
+            &a_index[a_from..x],
+            &b_index[b_from..y],
+            a_ids,
+            b_ids,
+        ));
+        if let (Some(&left), Some(&right)) = (a_index.get(x), b_index.get(y)) {
+            pairs.push((left, right));
+        }
+        (a_from, b_from) = (x + 1, y + 1);
+    }
+    Ok(pairs)
+}
+
+/// the search of `pair_identical_then_keyed` over the siblings `a_index` and `b_index` name,
+/// in order.
+///
+/// a pairing it can take keeps as many pairs as a longest identical pairing, or, where no
+/// sibling has an identical partner, as a longest pairing on key, so it never strays from
+/// the diagonal further than that pairing's edits allow: the search covers that band of
+/// diagonals only, in time and memory proportional to its cells, two bits each.
+fn pair_segment(
+    a: &[Segment],
+    b: &[Segment],
+    a_index: &[usize],
+    b_index: &[usize],
+    a_ids: &[u64],
+    b_ids: &[u64],
+) -> Vec<(usize, usize)> {
+    const PAIR: u8 = 0;
+    const SKIP_LEFT: u8 = 1;
+    const SKIP_RIGHT: u8 = 2;
+    const IDENTICAL: u128 = 1 << 96;
+    const KEYED: u128 = 1 << 64;
+
+    // the search runs from the last siblings to the first, so reading its choices back
+    // starts at the first.
+    let a_index = a_index.iter().rev().copied().collect::<Vec<_>>();
+    let b_index = b_index.iter().rev().copied().collect::<Vec<_>>();
     let a_keys = a_index
         .iter()
         .map(|&i| a[i].segment_key)
@@ -362,8 +430,14 @@ fn pair_identical_then_keyed(
         .collect::<Vec<_>>();
     let (n, m) = (a_index.len(), b_index.len());
 
-    let identical = common_len(&a_same, &b_same);
-    let (above, below) = (n - identical, m - identical);
+    let paired = match common_len(&a_same, &b_same) {
+        0 => common_len(&a_keys, &b_keys),
+        identical => identical,
+    };
+    if paired == 0 {
+        return Vec::new();
+    }
+    let (above, below) = (n - paired, m - paired);
     let width = above + below + 1;
     let stride = width.div_ceil(4);
     let mut moves = vec![0u8; (n + 1) * stride];
@@ -438,7 +512,110 @@ fn pair_identical_then_keyed(
             _ => j -= 1,
         }
     }
-    Ok(pairs)
+    pairs
+}
+
+/// the pairs `(i, j)` with `a[i] == b[j]` that every longest common subsequence of `a` and
+/// `b` takes: those that both the lowest and the highest longest path take, since every
+/// other longest path runs between those two. both are read back from one search over the
+/// band of diagonals a longest path keeps to, two bits a cell.
+fn forced_pairs(a: &[u64], b: &[u64]) -> Vec<(usize, usize)> {
+    const UP: u8 = 1;
+    const LEFT: u8 = 2;
+
+    let (n, m) = (a.len(), b.len());
+    let common = common_len(a, b);
+    if common == 0 {
+        return Vec::new();
+    }
+    let (above, below) = (n - common, m - common);
+    let width = above + below + 1;
+    let stride = width.div_ceil(4);
+    let mut moves = vec![0u8; (n + 1) * stride];
+    let mut steps = vec![0u8; stride * 4];
+    // laid out as in `pair_segment`: lengths are kept one above their count, and a cell's
+    // bits say which of the cells above and to its left reach its length.
+    let mut previous = vec![0u32; width + 2];
+    let mut current = vec![0u32; width + 2];
+    for i in 0..=n {
+        let (first, last) = (i.saturating_sub(above), m.min(i + below));
+        let mut j = first;
+        current[first + above - i] = 0;
+        if i == 0 {
+            current[above + 1] = 1;
+            j = 1;
+        } else if first == 0 {
+            current[above - i + 1] = previous[above - i + 2];
+            steps[above - i] = UP;
+            j = 1;
+        }
+        if i > 0 {
+            let item = a[i - 1];
+            let mut left = current[j + above - i];
+            while j <= last {
+                let cell = j + above - i;
+                let up = previous[cell + 2];
+                let mut best = up.max(left);
+                if item == b[j - 1] {
+                    best = best.max(previous[cell + 1] + 1);
+                }
+                steps[cell] = (u8::from(up == best) * UP) | (u8::from(left == best) * LEFT);
+                left = best;
+                current[cell + 1] = best;
+                j += 1;
+            }
+        } else {
+            while j <= last {
+                current[j + above + 1] = current[j + above];
+                steps[j + above] = LEFT;
+                j += 1;
+            }
+        }
+        for (byte, four) in moves[i * stride..(i + 1) * stride]
+            .iter_mut()
+            .zip(steps.as_chunks::<4>().0)
+        {
+            *byte = four[0] | four[1] << 2 | four[2] << 4 | four[3] << 6;
+        }
+        std::mem::swap(&mut previous, &mut current);
+    }
+
+    // read back from the end, the highest path steps up where it can, then diagonally, and
+    // the lowest steps left first.
+    let path = |first: u8, second: u8| {
+        let mut pairs = Vec::with_capacity(common);
+        let (mut i, mut j) = (n, m);
+        while i > 0 || j > 0 {
+            let cell = j + above - i;
+            let bits = moves[i * stride + cell / 4] >> (cell % 4 * 2) & 3;
+            let step = if bits & first != 0 {
+                first
+            } else if i > 0 && j > 0 && a[i - 1] == b[j - 1] {
+                pairs.push((i - 1, j - 1));
+                (i, j) = (i - 1, j - 1);
+                continue;
+            } else {
+                second
+            };
+            if step == UP {
+                i -= 1;
+            } else {
+                j -= 1;
+            }
+        }
+        pairs.reverse();
+        pairs
+    };
+    let (lowest, highest) = (path(LEFT, UP), path(UP, LEFT));
+    let mut highest = highest.into_iter().peekable();
+    let mut forced = Vec::new();
+    for pair in lowest {
+        while highest.next_if(|&other| other < pair).is_some() {}
+        if highest.next_if_eq(&pair).is_some() {
+            forced.push(pair);
+        }
+    }
+    forced
 }
 
 /// the length of a longest common subsequence of `a` and `b`: Myers' forward pass over only
