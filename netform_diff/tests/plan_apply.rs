@@ -681,6 +681,16 @@ fn an_unchanged_sibling_stays_paired_whichever_file_comes_first() {
             ],
         ),
         (
+            "hostname beside timezone inside a block",
+            netform_dialects::fortios::parse,
+            "config system global\n    set hostname \"X\"\n    set timezone 26\nend\n",
+            "config system global\n    set timezone 26\n    set hostname \"Y\"\nend\n",
+            &[
+                ("delete", "    set hostname \"X\""),
+                ("insert", "    set hostname \"Y\""),
+            ],
+        ),
+        (
             "two key matches beat one identical",
             netform_dialects::iosxe::parse,
             "ip route 10.0.0.0 255.0.0.0 192.0.2.1 name X\nntp server 192.0.2.1\nhostname r1\n",
@@ -693,6 +703,40 @@ fn an_unchanged_sibling_stays_paired_whichever_file_comes_first() {
             ],
         ),
         (
+            "a changed interface behind an added `!` meets its partner",
+            netform_dialects::iosxe::parse,
+            "hostname r1\n!\ninterface GigabitEthernet1\n description uplink\n shutdown\n!\n",
+            "hostname r1\n!\n!\ninterface GigabitEthernet1\n description core\n shutdown\n!\n",
+            &[
+                ("insert", "!"),
+                ("replace", " description uplink"),
+                ("replace", " description core"),
+            ],
+        ),
+        (
+            "a changed interface behind an added `!` at the top meets its partner",
+            netform_dialects::iosxe::parse,
+            "interface GigabitEthernet1\n description uplink\n shutdown\n!\nhostname r1\n!\n",
+            "!\ninterface GigabitEthernet1\n description core\n shutdown\n!\nhostname r1\n!\n",
+            &[
+                ("insert", "!"),
+                ("replace", " description uplink"),
+                ("replace", " description core"),
+            ],
+        ),
+        (
+            "a moved line leaves the lines it passed paired",
+            netform_dialects::iosxe::parse,
+            "ip route 10.0.0.0 255.0.0.0 192.0.2.1 name X\nntp server 192.0.2.1\nlogging host 192.0.2.9\n",
+            "logging host 192.0.2.9\nip route 10.0.0.0 255.0.0.0 192.0.2.1 name Y\nntp server 192.0.2.1\n",
+            &[
+                ("insert", "logging host 192.0.2.9"),
+                ("delete", "logging host 192.0.2.9"),
+                ("replace", "ip route 10.0.0.0 255.0.0.0 192.0.2.1 name X"),
+                ("replace", "ip route 10.0.0.0 255.0.0.0 192.0.2.1 name Y"),
+            ],
+        ),
+        (
             "an identical block outweighs an identical leaf",
             netform_dialects::iosxe::parse,
             "interface Gi0/1\n description x\n shutdown\nhostname r1\n",
@@ -700,15 +744,17 @@ fn an_unchanged_sibling_stays_paired_whichever_file_comes_first() {
             &[("delete", "hostname r1"), ("insert", "hostname r1")],
         ),
         (
-            "a block sharing two lines outweighs an identical leaf",
+            "an identical leaf pairs before a block sharing two lines",
             netform_dialects::iosxe::parse,
             "interface Gi0/1\n description x\n shutdown\nhostname r1\n",
             "hostname r1\ninterface Gi0/1\n description y\n shutdown\n",
             &[
-                ("delete", "hostname r1"),
-                ("insert", "hostname r1"),
-                ("replace", " description x"),
-                ("replace", " description y"),
+                ("delete", "interface Gi0/1"),
+                ("delete", " description x"),
+                ("delete", " shutdown"),
+                ("insert", "interface Gi0/1"),
+                ("insert", " description y"),
+                ("insert", " shutdown"),
             ],
         ),
         (
