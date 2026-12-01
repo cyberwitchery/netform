@@ -356,37 +356,71 @@ fn pair_identical_then_keyed(
         .collect::<Vec<_>>();
     let a_same = a_index.iter().map(|&i| a_ids[i]).collect::<Vec<_>>();
     let b_same = b_index.iter().map(|&j| b_ids[j]).collect::<Vec<_>>();
+    let a_lines = a_index
+        .iter()
+        .map(|&i| a[i].lines.len() as u128)
+        .collect::<Vec<_>>();
     let (n, m) = (a_index.len(), b_index.len());
 
     let identical = common_len(&a_same, &b_same);
     let (above, below) = (n - identical, m - identical);
     let width = above + below + 1;
-    let mut moves = vec![0u8; ((n + 1) * width).div_ceil(4)];
-    let mut previous = vec![0u128; width];
-    let mut current = vec![0u128; width];
+    let stride = width.div_ceil(4);
+    let mut moves = vec![0u8; (n + 1) * stride];
+    let mut steps = vec![PAIR; stride * 4];
+    // a row's cell `c` is at `c + 1`, and scores are kept one above their count, so the 0 in
+    // the cells either side of the band never beats a cell inside it.
+    let mut previous = vec![0u128; width + 2];
+    let mut current = vec![0u128; width + 2];
     for i in 0..=n {
-        for j in i.saturating_sub(above)..=m.min(i + below) {
-            let cell = j + above - i;
-            let mut best = None;
-            if i > 0 && j > 0 && a_keys[i - 1] == b_keys[j - 1] {
-                let weight = if a_same[i - 1] == b_same[j - 1] {
-                    IDENTICAL + a[a_index[i - 1]].lines.len() as u128
-                } else {
-                    KEYED
-                };
-                best = Some((previous[cell] + weight, PAIR));
+        let (first, last) = (i.saturating_sub(above), m.min(i + below));
+        let mut j = first;
+        current[first + above - i] = 0;
+        if i == 0 {
+            current[above + 1] = 1;
+            j = 1;
+        } else if first == 0 {
+            current[above - i + 1] = previous[above - i + 2];
+            steps[above - i] = SKIP_LEFT;
+            j = 1;
+        }
+        if i > 0 {
+            let (key, same, lines) = (a_keys[i - 1], a_same[i - 1], a_lines[i - 1]);
+            let mut left = current[j + above - i];
+            while j <= last {
+                let cell = j + above - i;
+                let (mut best, mut step) = (0, PAIR);
+                if key == b_keys[j - 1] {
+                    best = previous[cell + 1]
+                        + if same == b_same[j - 1] {
+                            IDENTICAL + lines
+                        } else {
+                            KEYED
+                        };
+                }
+                if previous[cell + 2] > best {
+                    (best, step) = (previous[cell + 2], SKIP_LEFT);
+                }
+                if left > best {
+                    (best, step) = (left, SKIP_RIGHT);
+                }
+                left = best;
+                current[cell + 1] = best;
+                steps[cell] = step;
+                j += 1;
             }
-            if i > 0 && cell + 1 < width && best.is_none_or(|(score, _)| previous[cell + 1] > score)
-            {
-                best = Some((previous[cell + 1], SKIP_LEFT));
+        } else {
+            while j <= last {
+                current[j + above + 1] = current[j + above];
+                steps[j + above] = SKIP_RIGHT;
+                j += 1;
             }
-            if j > 0 && cell > 0 && best.is_none_or(|(score, _)| current[cell - 1] > score) {
-                best = Some((current[cell - 1], SKIP_RIGHT));
-            }
-            let (score, step) = best.unwrap_or((0, PAIR));
-            current[cell] = score;
-            let at = i * width + cell;
-            moves[at / 4] |= step << (at % 4 * 2);
+        }
+        for (byte, four) in moves[i * stride..(i + 1) * stride]
+            .iter_mut()
+            .zip(steps.as_chunks::<4>().0)
+        {
+            *byte = four[0] | four[1] << 2 | four[2] << 4 | four[3] << 6;
         }
         std::mem::swap(&mut previous, &mut current);
     }
@@ -394,8 +428,8 @@ fn pair_identical_then_keyed(
     let mut pairs = Vec::with_capacity(n.min(m));
     let (mut i, mut j) = (n, m);
     while i > 0 || j > 0 {
-        let at = i * width + j + above - i;
-        match moves[at / 4] >> (at % 4 * 2) & 3 {
+        let cell = j + above - i;
+        match moves[i * stride + cell / 4] >> (cell % 4 * 2) & 3 {
             PAIR => {
                 pairs.push((a_index[i - 1], b_index[j - 1]));
                 (i, j) = (i - 1, j - 1);
