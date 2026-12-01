@@ -70,22 +70,25 @@ what each reports, the same at the top level and inside blocks:
 | a line moves into a sibling block | deleted under one, inserted under the other | same | same |
 | a repeated identical line gains or loses a copy | one insert or one delete | same | same |
 
-findings mark where the engine guesses, at the path of the left-hand sibling concerned, the same at
-the top level and inside blocks. a pairing the rule forces is not a guess: an identical pair, a key
-that occurs once in its gap on each side, a run with only deletes or only inserts. where the engine
-picks one of several candidates that would give different edits, the sibling it paired gets an
-`ambiguous_key_match` warning: under `ordered`, a pair on key whose key occurs more than once in its
-gap (below) on either side; under `unordered` and `keyed-stable`, a pair of differing siblings where
-the candidates that share their key differ on either side. with the generic dialect, `r / 1 / r / 2`
-against `r / 3 / r / 4` (each `r` a block with one child) gets one on each `r`, under every policy.
+findings mark where the engine guesses, at the path of the left-hand sibling concerned. a pairing the
+rule forces is not a guess: an identical pair, a key that occurs once in its gap on each side, a run
+with only deletes or only inserts. where the engine picks one of several candidates that would give
+different edits, the sibling it paired gets an `ambiguous_key_match` warning: under `ordered`, a pair
+on key whose key occurs more than once in its gap (below) on either side; under `unordered` and
+`keyed-stable`, a pair of differing siblings where the candidates that share their key differ on
+either side, a block paired with a leaf of its key included. with the generic dialect,
+`r / 1 / r / 2` against `r / 3 / r / 4` (each `r` a block with one child) gets one on each `r`, and
+`r / 1 / r / 2` against a bare `r` one on the first `r`, under every policy.
 
-under `ordered`, siblings the rule below leaves unpaired are compared once more, run by run, by a
-fallback that may pair them out of order: a block with another of its header, or a line with a line
-of the same text or key. each sibling of the left-hand file the fallback pairs is flagged
-`diff_unreliable_region` at its path, at the top level and inside blocks alike. a run with only
-deletes or only inserts pairs nothing and is not flagged, nor is a delete and an insert shown as a
-replace. under `unordered` and `keyed-stable` siblings pair in any order by definition, so nothing
-there is flagged this way.
+under `ordered` and `unordered` these findings are the same at the top level and inside blocks.
+`keyed-stable` pairs the two differently. at the top level it aligns siblings on their keys in order,
+then pairs the siblings of each key identical ones first and the rest by position, and flags a pair
+by position when the candidates between two identical pairs differ on either side. inside a block it
+pairs siblings as a set, like `unordered` but on their keys: identical blocks first, then blocks in
+document order, then a block with a leaf of its key, and flags a pair when the unpaired candidates of
+its key differ on either side. so under `keyed-stable` a change can be flagged at one depth and not
+the other, or in one file order and not the other: `r / 1`, `r`, `t` against `t`, `r / 3` gets no
+finding at the top level, and the reverse gets one.
 
 under `ordered`, siblings pair in two steps, the same at the top level and inside blocks:
 
@@ -207,10 +210,8 @@ codes. each has a `code`, a `level` (`warning` or `info`), a `message` and, wher
 - `ambiguous_key_match` (diff.json): a left-hand sibling, at any depth, that the engine paired with
   one of several candidates sharing its key that would give different edits (see order policy).
 - `unknown_unparsed_construct` (diff.json): a parse finding, below.
-- `diff_unreliable_region` (diff.json and plan.json): in diff.json, a left-hand sibling of an
-  `ordered` level, at any depth, that the fallback paired after the in-order rule left it unpaired
-  (see order policy), or a block nested too deep to compare line by line (see plan output).
-  plan.json repeats the second kind where its lines differ.
+- `diff_unreliable_region` (diff.json and plan.json): a block nested too deep to compare line by
+  line (see plan output). plan.json repeats it where its lines differ.
 - `missing_anchor` (plan.json): an edit the plan cannot place in the left-hand file, which gets no
   action.
 

@@ -1476,11 +1476,8 @@ fn findings_at(diff: &Diff, code: &str) -> Vec<Path> {
         .collect()
 }
 
-const POLICIES: [OrderPolicy; 3] = [
-    OrderPolicy::Ordered,
-    OrderPolicy::Unordered,
-    OrderPolicy::KeyedStable,
-];
+/// the policies whose findings are the same at the top level and inside a block.
+const ORDER_POLICIES: [OrderPolicy; 2] = [OrderPolicy::Ordered, OrderPolicy::Unordered];
 
 /// each case at the top level and inside a block, with the paths of the block's children.
 fn at_both_depths(left: &str, right: &str) -> [(&'static str, String, String, Vec<usize>); 2] {
@@ -1505,52 +1502,94 @@ fn diff_generic(left: &str, right: &str, policy: OrderPolicy) -> Diff {
 }
 
 /// the cases of #177 where pairing is forced, and some more.
-#[test]
-fn a_forced_pairing_raises_neither_finding_at_any_depth_under_any_policy() {
-    let cases = [
-        ("pure insert", "a\nx\nx\nb\n", "a\nx\nx\nb\nc\n"),
-        ("pure delete", "a\nx\nx\nb\nc\n", "a\nx\nx\nb\n"),
-        ("reorder", "a 1\nb 2\nc 3\nd 4\n", "d 4\nb 2\nc 3\na 1\n"),
-        ("a changed line", "a 1\nb 2\n", "a 1\nb 3\n"),
-        ("unique-key change in place", "r\n 1\ns\n", "r\n 2\ns\n"),
-        ("identical repeats", "r\n 1\nr\n 1\n", "r\n 1\nr\n 1\ns\n"),
-    ];
-    for policy in POLICIES {
-        for (name, left, right) in cases {
-            for (depth, left, right, _) in at_both_depths(left, right) {
-                let diff = diff_generic(&left, &right, policy);
-                for code in [
-                    crate::finding_code::AMBIGUOUS_KEY_MATCH,
-                    crate::finding_code::DIFF_UNRELIABLE_REGION,
-                ] {
-                    assert_eq!(
-                        findings_at(&diff, code),
-                        Vec::<Path>::new(),
-                        "{policy:?}, {name}, {depth}: {code}"
-                    );
-                }
+const FORCED: [(&str, &str, &str); 6] = [
+    ("pure insert", "a\nx\nx\nb\n", "a\nx\nx\nb\nc\n"),
+    ("pure delete", "a\nx\nx\nb\nc\n", "a\nx\nx\nb\n"),
+    ("reorder", "a 1\nb 2\nc 3\nd 4\n", "d 4\nb 2\nc 3\na 1\n"),
+    ("a changed line", "a 1\nb 2\n", "a 1\nb 3\n"),
+    ("unique-key change in place", "r\n 1\ns\n", "r\n 2\ns\n"),
+    ("identical repeats", "r\n 1\nr\n 1\n", "r\n 1\nr\n 1\ns\n"),
+];
+
+/// siblings paired with one of several candidates that share their key and differ, and the
+/// index of each left sibling so paired.
+const GUESSES: [(&str, &str, &str, &[usize]); 3] = [
+    (
+        "#177's third case",
+        "r\n 1\nr\n 2\n",
+        "r\n 3\nr\n 4\n",
+        &[0, 1],
+    ),
+    (
+        "differing blocks against a leaf",
+        "r\n 1\nr\n 2\n",
+        "r\n",
+        &[0],
+    ),
+    (
+        "a leaf against differing blocks",
+        "r\n",
+        "r\n 1\nr\n 2\n",
+        &[0],
+    ),
+];
+
+fn assert_forced_pairings_raise_no_finding(policy: OrderPolicy) {
+    for (name, left, right) in FORCED {
+        for (depth, left, right, _) in at_both_depths(left, right) {
+            let diff = diff_generic(&left, &right, policy);
+            for code in [
+                crate::finding_code::AMBIGUOUS_KEY_MATCH,
+                crate::finding_code::DIFF_UNRELIABLE_REGION,
+            ] {
+                assert_eq!(
+                    findings_at(&diff, code),
+                    Vec::<Path>::new(),
+                    "{policy:?}, {name}, {depth}: {code}"
+                );
             }
         }
     }
 }
 
-/// #177's third case: a key repeated in a gap, its siblings changed on both sides.
-#[test]
-fn a_repeated_key_whose_siblings_change_on_both_sides_is_a_guess_at_any_depth_under_any_policy() {
-    for policy in POLICIES {
-        for (depth, left, right, prefix) in at_both_depths("r\n 1\nr\n 2\n", "r\n 3\nr\n 4\n") {
+fn assert_guesses_are_flagged(policy: OrderPolicy) {
+    for (name, left, right, flagged) in GUESSES {
+        for (depth, left, right, prefix) in at_both_depths(left, right) {
             let diff = diff_generic(&left, &right, policy);
-            let at = |index: usize| Path([prefix.clone(), vec![index]].concat());
+            let at = |index: &usize| Path([prefix.clone(), vec![*index]].concat());
             assert_eq!(
                 findings_at(&diff, crate::finding_code::AMBIGUOUS_KEY_MATCH),
-                vec![at(0), at(1)],
-                "{policy:?}, {depth}"
+                flagged.iter().map(at).collect::<Vec<_>>(),
+                "{policy:?}, {name}, {depth}"
             );
             assert_eq!(
                 findings_at(&diff, crate::finding_code::DIFF_UNRELIABLE_REGION),
                 Vec::<Path>::new(),
-                "{policy:?}, {depth}"
+                "{policy:?}, {name}, {depth}"
             );
         }
     }
+}
+
+#[test]
+fn a_forced_pairing_raises_neither_finding_at_any_depth_under_ordered_and_unordered() {
+    for policy in ORDER_POLICIES {
+        assert_forced_pairings_raise_no_finding(policy);
+    }
+}
+
+#[test]
+fn a_pick_among_differing_same_key_candidates_is_a_guess_at_any_depth_under_ordered_and_unordered()
+{
+    for policy in ORDER_POLICIES {
+        assert_guesses_are_flagged(policy);
+    }
+}
+
+/// keyed-stable pairs the top level and a block's children by different rules, so its
+/// findings can differ between the two (docs/diff.md); in these cases they agree.
+#[test]
+fn keyed_stable_flags_the_forced_and_guessed_cases_alike_at_both_depths() {
+    assert_forced_pairings_raise_no_finding(OrderPolicy::KeyedStable);
+    assert_guesses_are_flagged(OrderPolicy::KeyedStable);
 }
