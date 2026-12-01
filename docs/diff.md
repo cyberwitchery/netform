@@ -93,12 +93,12 @@ finding at the top level, and the reverse gets one.
 under `ordered`, siblings the rule below leaves unpaired are compared once more, run by run, by a
 fallback that may pair them out of order. as no sibling deleted in a run shares a key with one
 inserted in it, and a line's key carries its parent's, this pairs nothing unless an override makes
-the run `unordered`, which pairs blocks on their header text and lines on their text. a line in a comment or literal region keys apart from a
-content line of the same text, so with IOS XE, `banner motd ^C` / `foo bar` / `^C` against a bare
-`foo bar` pairs the two `foo bar` lines under `--policy-override 1:unordered`. each sibling of the
-left-hand file the fallback pairs is flagged `diff_unreliable_region` at its path, at the top level
-and inside blocks alike. under `unordered` and `keyed-stable` siblings pair in any order by
-definition, so nothing there is flagged this way.
+the run `unordered`, which pairs blocks on their header text and lines on their text. a line in a
+comment or literal region keys apart from a content line of the same text, so with IOS XE,
+`banner motd ^C` / `foo bar` / `^C` against a bare `foo bar` pairs the two `foo bar` lines under
+`--policy-override 1:unordered`. each sibling of the left-hand file the fallback pairs is flagged
+`diff_unreliable_region` at its path, at the top level and inside blocks alike. under `unordered`
+and `keyed-stable` siblings pair in any order by definition, so nothing there is flagged this way.
 
 under `ordered`, siblings pair in two steps, the same at the top level and inside blocks:
 
