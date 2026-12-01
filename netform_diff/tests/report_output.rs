@@ -40,7 +40,7 @@ fn edits_section(report: &str) -> String {
         .find("\n\n")
         .map_or(report.len(), |end| start + end);
     let mut out = String::new();
-    let mut rest = &report[start..end];
+    let mut rest = report[start..end].trim_end();
     while let Some(at) = rest.find("0x") {
         out.push_str(&rest[..at + 2]);
         out.push('#');

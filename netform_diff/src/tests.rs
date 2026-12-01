@@ -93,7 +93,7 @@ fn ambiguous_duplicate_lines_create_findings() {
 }
 
 #[test]
-fn fallback_alignment_emits_finding() {
+fn a_replacement_sharing_no_line_raises_no_fallback_finding() {
     let a = parse_generic("interface Ethernet1\n  description one\n");
     let b = parse_generic("router bgp 65000\n  neighbor 10.0.0.1 remote-as 65001\n");
 
@@ -104,7 +104,7 @@ fn fallback_alignment_emits_finding() {
         .filter(|f| f.code == crate::finding_code::DIFF_UNRELIABLE_REGION)
         .map(|f| f.path.clone())
         .collect::<Vec<_>>();
-    assert_eq!(unreliable, [Some(Path(vec![0]))]);
+    assert_eq!(unreliable, []);
 }
 
 fn nested(depth: usize, leaves: &[&str]) -> String {
@@ -1364,11 +1364,11 @@ fn unreliable_regions(diff: &Diff) -> Vec<Path> {
 fn unordered_top_level_flags_the_regions_the_generic_dialect_flags() {
     let cases: [(&[&str], &[&str], Vec<Path>); 3] = [
         (&[ROUTE_1, ROUTE_2], &[ROUTE_2, ROUTE_1], Vec::new()),
-        (&[ROUTE_1, SEQ_10], &[ROUTE_3, SEQ_10], vec![Path(vec![1])]),
+        (&[ROUTE_1, SEQ_10], &[ROUTE_3, SEQ_10], Vec::new()),
         (
             &[ROUTE_1, ROUTE_2, SEQ_10],
             &[ROUTE_2, ROUTE_1, SEQ_5],
-            vec![Path(vec![1]), Path(vec![3])],
+            Vec::new(),
         ),
     ];
 
@@ -1463,5 +1463,47 @@ fn a_document_serialized_before_dialect_properties_fails_to_load() {
 
         let err = serde_json::from_value::<netform_ir::Document>(old).unwrap_err();
         assert_eq!(err.to_string(), format!("missing field `{field}`"));
+    }
+}
+
+/// the cases of #177, each at the top level and inside a block.
+const ISSUE_177_CASES: [(&str, &str, &str); 4] = [
+    ("pure insert", "a\nx\nx\nb\n", "a\nx\nx\nb\nc\n"),
+    ("pure delete", "a\nx\nx\nb\nc\n", "a\nx\nx\nb\n"),
+    ("reorder", "a 1\nb 2\nc 3\nd 4\n", "d 4\nb 2\nc 3\na 1\n"),
+    ("unique-key change in place", "a 1\nb 2\n", "a 1\nb 3\n"),
+];
+
+fn inside_a_block(config: &str) -> String {
+    std::iter::once("blk\n".to_string())
+        .chain(config.lines().map(|line| format!(" {line}\n")))
+        .collect()
+}
+
+#[test]
+fn a_change_the_fallback_pairs_nothing_in_is_not_flagged_at_any_depth_under_any_policy() {
+    for policy in [
+        OrderPolicy::Ordered,
+        OrderPolicy::Unordered,
+        OrderPolicy::KeyedStable,
+    ] {
+        for (name, left, right) in ISSUE_177_CASES {
+            for (depth, left, right) in [
+                ("top level", left.to_string(), right.to_string()),
+                ("nested", inside_a_block(left), inside_a_block(right)),
+            ] {
+                let diff = diff_documents(
+                    &parse_generic(&left),
+                    &parse_generic(&right),
+                    with_policy(policy, Vec::new()),
+                )
+                .unwrap();
+                assert_eq!(
+                    unreliable_regions(&diff),
+                    Vec::<Path>::new(),
+                    "{policy:?}, {name}, {depth}"
+                );
+            }
+        }
     }
 }

@@ -58,8 +58,7 @@ pub(crate) fn diff_views(
     })
 }
 
-/// diffs an unordered top level as nested unordered levels are diffed, recording
-/// the runs a Myers pass on the same identity leaves unmatched as fallback contexts.
+/// diffs an unordered top level as nested unordered levels are diffed.
 fn diff_unordered_root(
     a_lines: &[ComparisonLine],
     b_lines: &[ComparisonLine],
@@ -67,61 +66,16 @@ fn diff_unordered_root(
     edits: &mut Vec<Edit>,
     notes: &mut Notes,
 ) -> Result<(), DiffError> {
-    let a_segments = segment_at(a_lines, 0);
-    let b_segments = segment_at(b_lines, 0);
-    let identities = |segments: &[Segment]| {
-        segments
-            .iter()
-            .map(|segment| header_identity(segment, OrderPolicy::Unordered))
-            .collect::<Vec<_>>()
-    };
-    let ops = compute_ops(&identities(&a_segments), &identities(&b_segments))?;
-    let contexts = unmatched_run_contexts(&ops, &a_segments, &b_segments);
-
-    let mut fallback = diff_sibling_multiset(
-        a_segments,
-        b_segments,
+    let mut chunked = diff_sibling_multiset(
+        segment_at(a_lines, 0),
+        segment_at(b_lines, 0),
         OrderPolicy::Unordered,
         options,
         edits,
         notes,
     )?;
-    if !fallback.is_empty() {
-        notes.fallback_contexts.extend(contexts);
-    }
-    edits.append(&mut fallback);
+    edits.append(&mut chunked);
     Ok(())
-}
-
-/// the path starting each run of siblings `ops` leaves unmatched, left side first.
-fn unmatched_run_contexts(ops: &[Op], a: &[Segment], b: &[Segment]) -> Vec<netform_ir::Path> {
-    let mut a_iter = a.iter();
-    let mut b_iter = b.iter();
-    let mut runs: Vec<(Option<&Segment>, Option<&Segment>)> = Vec::new();
-    let mut run_open = false;
-    for op in ops {
-        let (deleted, inserted) = match op {
-            Op::Equal => {
-                a_iter.next();
-                b_iter.next();
-                run_open = false;
-                continue;
-            }
-            Op::Delete => (a_iter.next(), None),
-            Op::Insert => (None, b_iter.next()),
-        };
-        match runs.last_mut() {
-            Some(run) if run_open => *run = (run.0.or(deleted), run.1.or(inserted)),
-            _ => runs.push((deleted, inserted)),
-        }
-        run_open = true;
-    }
-
-    runs.into_iter()
-        .filter_map(|(deleted, inserted)| deleted.or(inserted))
-        .filter_map(|segment| segment.lines.first())
-        .map(|line| line.path.clone())
-        .collect()
 }
 
 /// structure-aware sibling matching among the children of `level_path`.
@@ -129,7 +83,7 @@ fn unmatched_run_contexts(ops: &[Op], a: &[Segment], b: &[Segment]) -> Vec<netfo
 /// segments the lines by their path component at `level_path`'s length, aligns
 /// segments with Myers, and recurses into each matched block under that block's
 /// own order policy. one policy, resolved from `level_path`, governs the whole
-/// level; only the top level (an empty `level_path`) records fallback contexts.
+/// level; an `ordered` level records the siblings its fallback flush pairs.
 fn diff_segment_level(
     a_lines: &[ComparisonLine],
     b_lines: &[ComparisonLine],
@@ -147,36 +101,28 @@ fn diff_segment_level(
 
     let a_count = a_segments.len();
     let b_count = b_segments.len();
-    let record_fallbacks = depth == 0;
+    let ordered = level_policy == OrderPolicy::Ordered;
     let mut a_iter = a_segments.into_iter();
     let mut b_iter = b_segments.into_iter();
     let mut pending_deleted: Vec<Segment> = Vec::new();
     let mut pending_inserted: Vec<Segment> = Vec::new();
-    // (deleted, inserted) index at which each contiguous unmatched run starts.
-    let mut pending_runs: Vec<(usize, usize)> = Vec::new();
-    let mut run_open = false;
 
     for op in ops {
         match op {
             Op::Equal => {
                 // deferred so the multiset diff sees the deleted and inserted lines together.
-                if level_policy == OrderPolicy::Ordered {
+                if ordered {
                     let policy =
                         flush_policy(level_policy, &pending_deleted, &pending_inserted, options);
-                    let unreliable = flush_replaced_segments(
+                    flush_replaced_segments(
                         &mut pending_deleted,
                         &mut pending_inserted,
-                        &mut pending_runs,
-                        policy,
+                        Flush { policy, ordered },
                         options,
                         edits,
                         notes,
                     )?;
-                    if record_fallbacks {
-                        notes.fallback_contexts.extend(unreliable);
-                    }
                 }
-                run_open = false;
 
                 let left = a_iter.next().ok_or(DiffError::EditScriptInconsistency {
                     op: "Equal",
@@ -193,10 +139,6 @@ fn diff_segment_level(
                 diff_matched_segment(&left, &right, options, edits, notes)?;
             }
             Op::Delete => {
-                if !run_open {
-                    pending_runs.push((pending_deleted.len(), pending_inserted.len()));
-                    run_open = true;
-                }
                 pending_deleted.push(a_iter.next().ok_or(DiffError::EditScriptInconsistency {
                     op: "Delete",
                     side: "left",
@@ -205,10 +147,6 @@ fn diff_segment_level(
                 })?);
             }
             Op::Insert => {
-                if !run_open {
-                    pending_runs.push((pending_deleted.len(), pending_inserted.len()));
-                    run_open = true;
-                }
                 pending_inserted.push(b_iter.next().ok_or(DiffError::EditScriptInconsistency {
                     op: "Insert",
                     side: "right",
@@ -220,19 +158,14 @@ fn diff_segment_level(
     }
 
     let policy = flush_policy(level_policy, &pending_deleted, &pending_inserted, options);
-    let unreliable = flush_replaced_segments(
+    flush_replaced_segments(
         &mut pending_deleted,
         &mut pending_inserted,
-        &mut pending_runs,
-        policy,
+        Flush { policy, ordered },
         options,
         edits,
         notes,
-    )?;
-    if record_fallbacks {
-        notes.fallback_contexts.extend(unreliable);
-    }
-    Ok(())
+    )
 }
 
 /// aligns siblings: under `ordered` by `pair_in_order`, otherwise by key, re-pairing
@@ -1108,64 +1041,80 @@ fn flush_policy(
         .map_or(level_policy, |line| options.policy_for_path(&line.path))
 }
 
+/// how one flush of unpaired siblings runs.
+#[derive(Debug, Clone, Copy)]
+struct Flush {
+    /// the policy the fallback pairs them under.
+    policy: OrderPolicy,
+    /// whether they are left over from the in-order rule of an `ordered` level, so that any
+    /// pairing among them is the fallback's.
+    ordered: bool,
+}
+
 /// diffs accumulated non-matching segments: blocks sharing a header identity
 /// are paired, and the rest go to a coarse line-level fallback.
 ///
-/// `runs` holds the start index of each contiguous unmatched run; the context
-/// of every run is returned when the fallback reports anything.
+/// after an `ordered` level's in-order rule, records each deleted sibling the fallback
+/// paired with an inserted one, as a block or by a line of it: a sibling none of whose
+/// lines is left out of the edits was paired with nothing.
 fn flush_replaced_segments(
     deleted: &mut Vec<Segment>,
     inserted: &mut Vec<Segment>,
-    runs: &mut Vec<(usize, usize)>,
-    policy: OrderPolicy,
+    flush: Flush,
     options: &DiffOptions,
     edits: &mut Vec<Edit>,
     notes: &mut Notes,
-) -> Result<Vec<netform_ir::Path>, DiffError> {
+) -> Result<(), DiffError> {
     if deleted.is_empty() && inserted.is_empty() {
-        runs.clear();
-        return Ok(Vec::new());
+        return Ok(());
     }
 
-    let contexts = run_contexts(deleted, inserted, runs);
-    runs.clear();
-
+    let heads = match flush.ordered && !inserted.is_empty() {
+        true => deleted
+            .iter()
+            .map(|segment| (segment.lines[0].path.clone(), segment.lines.len()))
+            .collect(),
+        false => Vec::new(),
+    };
+    let first_edit = edits.len();
     let mut fallback = diff_sibling_multiset(
         std::mem::take(deleted),
         std::mem::take(inserted),
-        policy,
+        flush.policy,
         options,
         edits,
         notes,
     )?;
-    let unreliable = if fallback.is_empty() {
-        Vec::new()
-    } else {
-        contexts
-    };
     edits.append(&mut fallback);
-    Ok(unreliable)
+    notes
+        .fallback_contexts
+        .extend(paired_siblings(heads, &edits[first_edit..]));
+    Ok(())
 }
 
-/// the path identifying each contiguous unmatched run, left side first.
-fn run_contexts(
-    deleted: &[Segment],
-    inserted: &[Segment],
-    runs: &[(usize, usize)],
-) -> Vec<netform_ir::Path> {
-    runs.iter()
-        .enumerate()
-        .filter_map(|(index, &(deleted_start, inserted_start))| {
-            let (deleted_end, inserted_end) = runs
-                .get(index + 1)
-                .copied()
-                .unwrap_or((deleted.len(), inserted.len()));
-            deleted[deleted_start..deleted_end]
-                .first()
-                .or_else(|| inserted[inserted_start..inserted_end].first())
-                .and_then(|segment| segment.lines.first())
-                .map(|line| line.path.clone())
-        })
+/// the paths in `heads`, each a sibling's path and its number of lines, of the siblings
+/// some of whose lines no edit in `edits` deletes or replaces.
+fn paired_siblings(heads: Vec<(netform_ir::Path, usize)>, edits: &[Edit]) -> Vec<netform_ir::Path> {
+    let Some(depth) = heads.first().map(|(path, _)| path.0.len()) else {
+        return Vec::new();
+    };
+    let mut reported: HashMap<&[usize], usize> = HashMap::new();
+    for edit in edits {
+        let old_lines: &[DiffLine] = match edit {
+            Edit::Delete { lines, .. } => lines,
+            Edit::Replace { old_lines, .. } => old_lines,
+            Edit::Insert { .. } => &[],
+        };
+        for line in old_lines {
+            if let Some(sibling) = line.path.0.get(..depth) {
+                *reported.entry(sibling).or_default() += 1;
+            }
+        }
+    }
+    heads
+        .into_iter()
+        .filter(|(path, len)| reported.get(path.0.as_slice()).copied().unwrap_or(0) < *len)
+        .map(|(path, _)| path)
         .collect()
 }
 
@@ -2302,10 +2251,10 @@ mod tests {
             "{:?}",
             result.edits[1]
         );
-        assert_eq!(
-            result.fallback_contexts,
-            vec![Path(vec![0]), Path(vec![1])],
-            "ordered still flushes each unmatched run at its own position"
+        assert!(
+            result.fallback_contexts.is_empty(),
+            "the fallback pairs neither moved line: {:?}",
+            result.fallback_contexts
         );
     }
 
@@ -2358,6 +2307,44 @@ mod tests {
     }
 
     #[test]
+    fn a_fallback_pairing_is_recorded_at_the_sibling_it_pairs_at_any_depth() {
+        let renamed = |prefix: &[usize], header: (&str, u64)| {
+            let at = |tail: &[usize]| [prefix, tail].concat();
+            let mut lines = prefix
+                .iter()
+                .enumerate()
+                .map(|(level, _)| cline("parent", 900 + level as u64, prefix[..=level].to_vec()))
+                .collect::<Vec<_>>();
+            lines.extend([
+                cline(header.0, header.1, at(&[0])),
+                cline(" permit tcp any any eq 443", 201, at(&[0, 0])),
+                cline("interface Gi0/1", 300, at(&[1])),
+                cline(" description uplink", 301, at(&[1, 0])),
+            ]);
+            view(lines)
+        };
+        for prefix in [&[][..], &[0][..], &[0, 0][..]] {
+            let a = renamed(prefix, ("ip access-list extended ACL-IN", 100));
+            let b = renamed(prefix, ("ip access-list extended ACL-OUT", 110));
+            let result = diff_views(&a, &b, &default_options()).unwrap();
+            assert_eq!(
+                edit_texts(&result.edits),
+                vec![
+                    "ip access-list extended ACL-IN",
+                    "ip access-list extended ACL-OUT"
+                ],
+                "{prefix:?}"
+            );
+            assert_eq!(
+                result.fallback_contexts,
+                vec![Path([prefix, &[0]].concat())],
+                "the line diff pairs the renamed ACL's entry, at depth {}",
+                prefix.len()
+            );
+        }
+    }
+
+    #[test]
     fn renamed_block_without_an_override_reports_its_reordered_children() {
         let (a, b) = renamed_block_with_reordered_children();
         let result = diff_views(&a, &b, &default_policy(OrderPolicy::Ordered)).unwrap();
@@ -2377,7 +2364,7 @@ mod tests {
     }
 
     #[test]
-    fn each_fallback_run_at_one_level_warns_under_unordered() {
+    fn fallback_runs_at_an_unordered_level_are_not_flagged() {
         let a = view(vec![
             cline("interface Eth1", 100, vec![0]),
             cline("  mtu 9000", 101, vec![0, 0]),
@@ -2397,10 +2384,10 @@ mod tests {
 
         let result = diff_views(&a, &b, &default_policy(OrderPolicy::Unordered)).unwrap();
         assert!(!result.edits.is_empty(), "both renames are drift");
-        assert_eq!(
-            result.fallback_contexts,
-            vec![Path(vec![0]), Path(vec![2])],
-            "each unmatched run is its own unreliable region"
+        assert!(
+            result.fallback_contexts.is_empty(),
+            "an unordered level pairs in any order, so nothing is a fallback: {:?}",
+            result.fallback_contexts
         );
     }
 
@@ -2811,7 +2798,7 @@ mod tests {
     }
 
     #[test]
-    fn unordered_root_records_the_first_left_sibling_of_each_unmatched_run() {
+    fn unordered_root_records_no_fallback_for_its_unmatched_runs() {
         let a = view(vec![
             cline(ROUTE_1, 200, vec![0]),
             cline("hostname r1", 100, vec![1]),
@@ -2827,7 +2814,7 @@ mod tests {
         let mut texts = edit_texts(&result.edits);
         texts.sort_unstable();
         assert_eq!(texts, vec![ROUTE_1, ROUTE_2, ROUTE_3, ROUTE_4]);
-        assert_eq!(result.fallback_contexts, vec![Path(vec![0]), Path(vec![2])]);
+        assert!(result.fallback_contexts.is_empty());
     }
 
     #[test]
@@ -2864,7 +2851,7 @@ mod tests {
             cline("  neighbor 10.0.0.1", 201, vec![0, 0]),
         ]);
         let result = diff_views(&a, &b, &default_options()).unwrap();
-        assert_eq!(result.fallback_contexts, vec![Path(vec![0])]);
+        assert!(result.fallback_contexts.is_empty());
         let mut texts = edit_texts(&result.edits);
         texts.sort_unstable();
         assert_eq!(
@@ -2896,10 +2883,9 @@ mod tests {
                 .all(|e| matches!(e, Edit::Delete { .. })),
             "delete-only fallback should produce only Delete edits"
         );
-        assert_eq!(
-            result.fallback_contexts,
-            vec![Path(vec![0])],
-            "delete-only fallback should record a fallback context"
+        assert!(
+            result.fallback_contexts.is_empty(),
+            "a pure delete pairs nothing"
         );
         assert_eq!(
             edit_texts(&result.edits),
@@ -2925,10 +2911,9 @@ mod tests {
                 .all(|e| matches!(e, Edit::Insert { .. })),
             "insert-only fallback should produce only Insert edits"
         );
-        assert_eq!(
-            result.fallback_contexts,
-            vec![Path(vec![0])],
-            "insert-only fallback should record a fallback context"
+        assert!(
+            result.fallback_contexts.is_empty(),
+            "a pure insert pairs nothing"
         );
         assert_eq!(
             edit_texts(&result.edits),
@@ -2955,10 +2940,9 @@ mod tests {
         ]);
         let result = diff_views(&a, &b, &default_options()).unwrap();
         assert!(!result.edits.is_empty());
-        assert_eq!(
-            result.fallback_contexts,
-            vec![Path(vec![0])],
-            "multi-segment replacement should use fallback"
+        assert!(
+            result.fallback_contexts.is_empty(),
+            "the replaced segments share no line"
         );
         // the fallback flattens all pending segments into lines before
         // diffing, so we should see individual line-level edits.
@@ -2998,10 +2982,9 @@ mod tests {
             cline("hostname router1", 500, vec![1]),
         ]);
         let result = diff_views(&a, &b, &default_options()).unwrap();
-        assert_eq!(
-            result.fallback_contexts,
-            vec![Path(vec![0])],
-            "pending segments before Equal should be flushed via fallback"
+        assert!(
+            result.fallback_contexts.is_empty(),
+            "the flushed segments share no line"
         );
         // the shared segment (hostname) should not appear in edits.
         let all_edit_texts: Vec<&str> = result

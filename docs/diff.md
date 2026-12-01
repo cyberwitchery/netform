@@ -75,16 +75,13 @@ counted within one parent block, except a block header's key hint, which is coun
 file, so FortiOS `edit 1` under both `config firewall policy` and `config firewall address` gets the
 finding under every policy.
 
-at the top level, a sibling that an in-order pass cannot pair on its key (on its text under
-`unordered`), that is an added, removed, moved or re-keyed line, is itself flagged
-`diff_unreliable_region` when that leaves an edit: one finding per run of such siblings, at the
-run's first line in the left-hand file, or in the right-hand file when the run has no line on the
-left, as for an added line. the finding does not say which. `ordered` decides run by run,
-`unordered` and `keyed-stable` for all such siblings at once, so there a reorder is flagged too when
-any other such sibling leaves an edit. a line that keeps its key and its place is paired and not
-flagged: EOS `ntp server 10.0.0.1 prefer` changed to `ntp server 10.0.0.1` is one replace with no
-finding under `ordered` and `keyed-stable`, and a flagged delete and insert under `unordered`.
-inside a block nothing is flagged this way.
+under `ordered`, siblings the rule below leaves unpaired are compared once more, run by run, by a
+fallback that may pair them out of order: a block with another of its header, or a line with a line
+of the same text or key. each sibling of the left-hand file the fallback pairs is flagged
+`diff_unreliable_region` at its path, at the top level and inside blocks alike. a run with only
+deletes or only inserts pairs nothing and is not flagged, nor is a delete and an insert shown as a
+replace. under `unordered` and `keyed-stable` siblings pair in any order by definition, so nothing
+there is flagged this way.
 
 under `ordered`, siblings pair in two steps, the same at the top level and inside blocks:
 
@@ -114,9 +111,6 @@ $ config-diff --dialect iosxe a.cfg b.cfg
 - ip route 10.0.0.0 255.0.0.0 192.0.2.1 name X
 @@ insert 1 line(s) at key 0x0a50281822e7ed5f @@
 + ip route 10.0.0.0 255.0.0.0 192.0.2.1 name Y
-
-warning [diff_unreliable_region]: diff used fallback segment alignment for this context
-warning [diff_unreliable_region]: diff used fallback segment alignment for this context
 ```
 
 under `unordered` and `keyed-stable`, which of several candidate siblings pairs with which, and so
@@ -210,10 +204,10 @@ codes. each has a `code`, a `level` (`warning` or `info`), a `message` and, wher
   paired with which may be a guess. a block header's key hint counts across the whole file (see
   order policy).
 - `unknown_unparsed_construct` (diff.json): a parse finding, below.
-- `diff_unreliable_region` (diff.json and plan.json): in diff.json, a top-level sibling that does
-  not pair in order where that leaves an edit, at a path in either file (see order policy), or a
-  block nested too deep to compare line by line (see plan output). plan.json repeats the second kind
-  where its lines differ.
+- `diff_unreliable_region` (diff.json and plan.json): in diff.json, a left-hand sibling of an
+  `ordered` level, at any depth, that the fallback paired after the in-order rule left it unpaired
+  (see order policy), or a block nested too deep to compare line by line (see plan output).
+  plan.json repeats the second kind where its lines differ.
 - `missing_anchor` (plan.json): an edit the plan cannot place in the left-hand file, which gets no
   action.
 
