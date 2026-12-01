@@ -96,9 +96,10 @@ inserted in it, and a line's key carries its parent's, this pairs nothing unless
 the run `unordered`, which pairs blocks on their header text and lines on their text. a line in a
 comment or literal region keys apart from a content line of the same text, so with IOS XE,
 `banner motd ^C` / `foo bar` / `^C` against a bare `foo bar` pairs the two `foo bar` lines under
-`--policy-override 1:unordered`. each sibling of the left-hand file the fallback pairs is flagged
-`diff_unreliable_region` at its path, at the top level and inside blocks alike. under `unordered`
-and `keyed-stable` siblings pair in any order by definition, so nothing there is flagged this way.
+`--policy-override 0:unordered`. each sibling of the left-hand file the fallback pairs is flagged
+`diff_unreliable_region` at its path (here `[1]`, the left `foo bar`), at the top level and inside
+blocks alike. under `unordered` and `keyed-stable` siblings pair in any order by definition, so
+nothing there is flagged this way.
 
 under `ordered`, siblings pair in two steps, the same at the top level and inside blocks:
 
