@@ -90,6 +90,16 @@ its key differ on either side. so under `keyed-stable` a change can be flagged a
 the other, or in one file order and not the other: `r / 1`, `r`, `t` against `t`, `r / 3` gets no
 finding at the top level, and the reverse gets one.
 
+under `ordered`, siblings the rule below leaves unpaired are compared once more, run by run, by a
+fallback that may pair them out of order. as no sibling deleted in a run shares a key with one
+inserted in it, and a line's key carries its parent's, this pairs nothing unless an override makes
+the run `unordered`, which pairs blocks on their header text and lines on their text. a line in a comment or literal region keys apart from a
+content line of the same text, so with IOS XE, `banner motd ^C` / `foo bar` / `^C` against a bare
+`foo bar` pairs the two `foo bar` lines under `--policy-override 1:unordered`. each sibling of the
+left-hand file the fallback pairs is flagged `diff_unreliable_region` at its path, at the top level
+and inside blocks alike. under `unordered` and `keyed-stable` siblings pair in any order by
+definition, so nothing there is flagged this way.
+
 under `ordered`, siblings pair in two steps, the same at the top level and inside blocks:
 
 1. siblings that are identical, with the same key and the same normalized lines, children included,
@@ -210,8 +220,10 @@ codes. each has a `code`, a `level` (`warning` or `info`), a `message` and, wher
 - `ambiguous_key_match` (diff.json): a left-hand sibling, at any depth, that the engine paired with
   one of several candidates sharing its key that would give different edits (see order policy).
 - `unknown_unparsed_construct` (diff.json): a parse finding, below.
-- `diff_unreliable_region` (diff.json and plan.json): a block nested too deep to compare line by
-  line (see plan output). plan.json repeats it where its lines differ.
+- `diff_unreliable_region` (diff.json and plan.json): in diff.json, a left-hand sibling of an
+  `ordered` level, at any depth, that the fallback paired after the in-order rule left it unpaired
+  (see order policy), or a block nested too deep to compare line by line (see plan output).
+  plan.json repeats the second kind where its lines differ.
 - `missing_anchor` (plan.json): an edit the plan cannot place in the left-hand file, which gets no
   action.
 

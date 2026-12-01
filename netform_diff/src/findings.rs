@@ -238,6 +238,7 @@ pub(crate) fn collect_findings(
         &mut findings,
     );
     collect_ambiguity_findings(a_view, &computation.guessed_pairs, &mut findings);
+    collect_fallback_alignment_findings(&computation.fallback_contexts, &mut findings);
     collect_truncation_findings(truncated, &mut findings);
     findings.sort_by(|a, b| {
         let ap = a.path.as_ref().map(|p| p.0.as_slice()).unwrap_or(&[]);
@@ -298,6 +299,18 @@ fn collect_ambiguity_findings(a_view: &ComparisonView, guessed: &[Path], out: &m
     }
 }
 
+fn collect_fallback_alignment_findings(contexts: &[Path], out: &mut Vec<Finding>) {
+    for context in contexts {
+        out.push(Finding {
+            code: finding_code::DIFF_UNRELIABLE_REGION.to_string(),
+            level: FindingLevel::Warning,
+            message: "diff used fallback segment alignment for this context".to_string(),
+            path: Some(context.clone()),
+            span: None,
+        });
+    }
+}
+
 /// the start of a truncation finding's message on the right document, whose path is a right path.
 pub(crate) const RIGHT_TRUNCATION: &str = "right document nests deeper than";
 
@@ -348,6 +361,22 @@ mod tests {
 
     fn make_view(lines: Vec<ComparisonLine>) -> ComparisonView {
         ComparisonView { lines }
+    }
+
+    #[test]
+    fn fallback_alignment_findings_emitted_per_context() {
+        let contexts = vec![Path(vec![0]), Path(vec![1, 2])];
+        let mut out = Vec::new();
+
+        collect_fallback_alignment_findings(&contexts, &mut out);
+
+        assert_eq!(out.len(), 2);
+        assert!(
+            out.iter()
+                .all(|f| f.code == finding_code::DIFF_UNRELIABLE_REGION)
+        );
+        assert_eq!(out[0].path.as_ref().unwrap().0, vec![0]);
+        assert_eq!(out[1].path.as_ref().unwrap().0, vec![1, 2]);
     }
 
     #[test]
@@ -411,7 +440,7 @@ mod tests {
         let b_view = make_view(vec![]);
         let ctx = DiffContext::from_views(&a_view, &b_view);
         let computation = DiffComputation {
-            guessed_pairs: vec![Path(vec![1]), Path(vec![0])],
+            fallback_contexts: vec![Path(vec![1]), Path(vec![0])],
             ..Default::default()
         };
 

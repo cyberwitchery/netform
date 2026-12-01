@@ -1593,3 +1593,45 @@ fn keyed_stable_flags_the_forced_and_guessed_cases_alike_at_both_depths() {
     assert_forced_pairings_raise_no_finding(OrderPolicy::KeyedStable);
     assert_guesses_are_flagged(OrderPolicy::KeyedStable);
 }
+
+/// a line in a comment or literal region keys apart from a content line of the same text, so
+/// the in-order rule leaves the two unpaired, and an `unordered` override on their run makes the
+/// fallback pair them on their text.
+#[test]
+fn a_region_line_the_fallback_pairs_with_a_content_line_is_recorded_at_its_path_at_any_depth() {
+    let banner = (
+        parse_iosxe("hostname r1\nbanner motd ^C\nfoo bar\n^C\nntp server 1.1.1.1\n"),
+        parse_iosxe("hostname r1\nfoo bar\nntp server 1.1.1.1\n"),
+        vec![1],
+        Path(vec![2]),
+    );
+    let comment = (
+        parse_junos("system {\n    host-name r1;\n    /*\n    foo;\n    */\n    ntp;\n}\n"),
+        parse_junos("system {\n    host-name r1;\n    foo;\n    ntp;\n}\n"),
+        vec![0, 1],
+        Path(vec![0, 2]),
+    );
+    for (left, right, prefix, paired) in [banner, comment] {
+        let run_policy = |policy| {
+            with_policy(
+                OrderPolicy::Ordered,
+                vec![OrderPolicyOverride {
+                    context_prefix: prefix.clone(),
+                    policy,
+                }],
+            )
+        };
+        let diff = diff_documents(&left, &right, run_policy(OrderPolicy::Unordered)).unwrap();
+        assert_eq!(
+            findings_at(&diff, crate::finding_code::DIFF_UNRELIABLE_REGION),
+            vec![paired],
+            "{prefix:?}"
+        );
+        let diff = diff_documents(&left, &right, run_policy(OrderPolicy::Ordered)).unwrap();
+        assert_eq!(
+            findings_at(&diff, crate::finding_code::DIFF_UNRELIABLE_REGION),
+            Vec::<Path>::new(),
+            "without the override nothing pairs them: {prefix:?}"
+        );
+    }
+}
