@@ -393,19 +393,20 @@ fn lines_past_the_nesting_limit_are_flagged_and_count_as_changes_when_they_diffe
             0,
             cut_126(),
         ),
+        // the second `Q`s pair as identical rather than the first left one with the second right
+        // one, which leaves the first two to pair on key, and under the first's `unordered` its
+        // reorder is no change.
         (
             124,
             parents_crossed,
             first_unordered(126),
-            true,
-            2,
+            false,
+            0,
             vec![
+                Path(vec![0; 127]),
+                at(126, &[1]),
                 at(125, &[1, 0]),
                 at(125, &[1, 1]),
-                at(125, &[0, 0]),
-                at(125, &[0, 1]),
-                at(125, &[0, 0]),
-                at(125, &[0, 1]),
             ],
         ),
         (124, below_reordered, first_unordered(128), false, 0, cut()),

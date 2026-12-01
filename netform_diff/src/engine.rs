@@ -280,7 +280,7 @@ fn align_segments(a: &[Segment], b: &[Segment], policy: OrderPolicy) -> Result<V
 /// pairs the siblings of an `ordered` level: identical siblings first, in order, then,
 /// in each gap between two such pairs, the remaining siblings that share a key, in order.
 ///
-/// Myers breaks ties between equally long pairings by argument order, so the side whose
+/// ties between equally good pairings are broken by argument order, so the side whose
 /// lines, then identities, sort first is always passed first: the pairs do not depend on
 /// which file comes first.
 fn pair_in_order(a: &[Segment], b: &[Segment]) -> Result<Vec<(usize, usize)>, DiffError> {
@@ -312,52 +312,140 @@ fn pair_in_order(a: &[Segment], b: &[Segment]) -> Result<Vec<(usize, usize)>, Di
     pair_identical_then_keyed(a, b, &a_ids, &b_ids)
 }
 
+/// the pairing `pair_in_order` takes: of the in-order pairings of `a` and `b`, the one with
+/// the most identical pairs, then the most pairs on key between them, then the most lines in
+/// identical pairs. among pairings that tie on all three, it takes, from the first siblings
+/// on, a pair where it can, else skips a sibling of `a` before one of `b`.
+///
+/// a pairing with the most identical pairs leaves at most as many siblings unpaired as a
+/// longest identical pairing, so it never strays from the diagonal further than that
+/// pairing's edits allow: the search covers that band of diagonals only, in time and memory
+/// proportional to its cells, two bits each.
 fn pair_identical_then_keyed(
     a: &[Segment],
     b: &[Segment],
     a_ids: &[u64],
     b_ids: &[u64],
 ) -> Result<Vec<(usize, usize)>, DiffError> {
-    let keys = |segments: &[Segment]| {
-        segments
+    const PAIR: u8 = 0;
+    const SKIP_LEFT: u8 = 1;
+    const SKIP_RIGHT: u8 = 2;
+    const IDENTICAL: u128 = 1 << 96;
+    const KEYED: u128 = 1 << 64;
+
+    // a sibling whose key the other side lacks can never pair. the search runs from the
+    // last siblings to the first, so reading its choices back starts at the first.
+    let keyed = |side: &[Segment], other: &[Segment]| -> Vec<usize> {
+        let other = other
             .iter()
             .map(|segment| segment.segment_key)
-            .collect::<Vec<_>>()
+            .collect::<std::collections::HashSet<_>>();
+        (0..side.len())
+            .rev()
+            .filter(|&index| other.contains(&side[index].segment_key))
+            .collect()
     };
-    let identical = common_pairs(a_ids, b_ids)?;
+    let (a_index, b_index) = (keyed(a, b), keyed(b, a));
+    let a_keys = a_index
+        .iter()
+        .map(|&i| a[i].segment_key)
+        .collect::<Vec<_>>();
+    let b_keys = b_index
+        .iter()
+        .map(|&j| b[j].segment_key)
+        .collect::<Vec<_>>();
+    let a_same = a_index.iter().map(|&i| a_ids[i]).collect::<Vec<_>>();
+    let b_same = b_index.iter().map(|&j| b_ids[j]).collect::<Vec<_>>();
+    let (n, m) = (a_index.len(), b_index.len());
 
-    let mut pairs = Vec::with_capacity(identical.len());
-    let (mut a_from, mut b_from) = (0, 0);
-    for (a_to, b_to) in identical.into_iter().chain([(a.len(), b.len())]) {
-        let gap = common_pairs(&keys(&a[a_from..a_to]), &keys(&b[b_from..b_to]))?;
-        pairs.extend(
-            gap.into_iter()
-                .map(|(left, right)| (a_from + left, b_from + right)),
-        );
-        pairs.push((a_to, b_to));
-        (a_from, b_from) = (a_to + 1, b_to + 1);
+    let identical = common_len(&a_same, &b_same);
+    let (above, below) = (n - identical, m - identical);
+    let width = above + below + 1;
+    let mut moves = vec![0u8; ((n + 1) * width).div_ceil(4)];
+    let mut previous = vec![0u128; width];
+    let mut current = vec![0u128; width];
+    for i in 0..=n {
+        for j in i.saturating_sub(above)..=m.min(i + below) {
+            let cell = j + above - i;
+            let mut best = None;
+            if i > 0 && j > 0 && a_keys[i - 1] == b_keys[j - 1] {
+                let weight = if a_same[i - 1] == b_same[j - 1] {
+                    IDENTICAL + a[a_index[i - 1]].lines.len() as u128
+                } else {
+                    KEYED
+                };
+                best = Some((previous[cell] + weight, PAIR));
+            }
+            if i > 0 && cell + 1 < width && best.is_none_or(|(score, _)| previous[cell + 1] > score)
+            {
+                best = Some((previous[cell + 1], SKIP_LEFT));
+            }
+            if j > 0 && cell > 0 && best.is_none_or(|(score, _)| current[cell - 1] > score) {
+                best = Some((current[cell - 1], SKIP_RIGHT));
+            }
+            let (score, step) = best.unwrap_or((0, PAIR));
+            current[cell] = score;
+            let at = i * width + cell;
+            moves[at / 4] |= step << (at % 4 * 2);
+        }
+        std::mem::swap(&mut previous, &mut current);
     }
-    pairs.pop();
+
+    let mut pairs = Vec::with_capacity(n.min(m));
+    let (mut i, mut j) = (n, m);
+    while i > 0 || j > 0 {
+        let at = i * width + j + above - i;
+        match moves[at / 4] >> (at % 4 * 2) & 3 {
+            PAIR => {
+                pairs.push((a_index[i - 1], b_index[j - 1]));
+                (i, j) = (i - 1, j - 1);
+            }
+            SKIP_LEFT => i -= 1,
+            _ => j -= 1,
+        }
+    }
     Ok(pairs)
 }
 
-/// the (left, right) index pairs of a longest common subsequence of `a` and `b`, by
-/// Myers over only the items found on both sides.
-fn common_pairs(a: &[u64], b: &[u64]) -> Result<Vec<(usize, usize)>, DiffError> {
-    let shared = |side: &[u64], other: &[u64]| -> (Vec<usize>, Vec<u64>) {
+/// the length of a longest common subsequence of `a` and `b`: Myers' forward pass over only
+/// the items found on both sides, in memory linear in their length.
+fn common_len(a: &[u64], b: &[u64]) -> usize {
+    let shared = |side: &[u64], other: &[u64]| {
         let other = other.iter().collect::<std::collections::HashSet<_>>();
         side.iter()
-            .enumerate()
-            .filter(|(_, item)| other.contains(item))
-            .map(|(index, &item)| (index, item))
-            .unzip()
+            .copied()
+            .filter(|item| other.contains(item))
+            .collect::<Vec<_>>()
     };
-    let (a_index, a_items) = shared(a, b);
-    let (b_index, b_items) = shared(b, a);
-    Ok(matched_pairs(&compute_ops(&a_items, &b_items)?)
-        .into_iter()
-        .map(|(left, right)| (a_index[left], b_index[right]))
-        .collect())
+    let (a, b) = (shared(a, b), shared(b, a));
+    if a.is_empty() || b.is_empty() {
+        return 0;
+    }
+    let (n, m) = (a.len() as isize, b.len() as isize);
+    let offset = n + m + 1;
+    let mut v = vec![0isize; (2 * (n + m) + 3) as usize];
+    for d in 0..=n + m {
+        let mut k = -d;
+        while k <= d {
+            let idx = (k + offset) as usize;
+            let mut x = if k == -d || (k != d && v[idx - 1] < v[idx + 1]) {
+                v[idx + 1]
+            } else {
+                v[idx - 1] + 1
+            };
+            let mut y = x - k;
+            while x < n && y < m && a[x as usize] == b[y as usize] {
+                x += 1;
+                y += 1;
+            }
+            v[idx] = x;
+            if x >= n && y >= m {
+                return ((n + m - d) / 2) as usize;
+            }
+            k += 2;
+        }
+    }
+    0
 }
 
 /// the (left, right) index of every segment pair `ops` matches.

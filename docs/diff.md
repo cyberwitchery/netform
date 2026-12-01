@@ -93,9 +93,11 @@ under `ordered`, siblings pair in two steps, the same at the top level and insid
 2. in each gap between two such pairs, the siblings left on both sides pair on their key, in order,
    again as many as keep both files' order.
 
-what is left in a gap is deleted or inserted. where several pairings keep as many pairs, the one
-taken does not depend on which file comes first; which one it is is not specified yet. so an
-unchanged line keeps its partner when a changed line moves past it. with this IOS XE `a.cfg`, and a
+what is left in a gap is deleted or inserted. where several pairings keep as many identical pairs,
+the one taken leaves the most siblings to pair on their key in the gaps, and where that ties too,
+the one whose identical pairs hold the most lines, children included. pairings that still tie, such
+as which of two `!` lines counts as added, are broken the same way whichever file comes first. so
+an unchanged line keeps its partner when a changed line moves past it. with this IOS XE `a.cfg`, and a
 `b.cfg` that has the ntp line first and names the route `Y`, the ntp lines pair first and the route
 is left alone in its gap:
 
