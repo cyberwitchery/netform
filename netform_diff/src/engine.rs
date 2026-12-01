@@ -107,7 +107,6 @@ fn diff_segment_level(
 
     let a_count = a_segments.len();
     let b_count = b_segments.len();
-    let ordered = level_policy == OrderPolicy::Ordered;
     let mut a_iter = a_segments.into_iter();
     let mut b_iter = b_segments.into_iter();
     let mut pending_deleted: Vec<Segment> = Vec::new();
@@ -117,7 +116,7 @@ fn diff_segment_level(
         match op {
             Op::Equal => {
                 // deferred so the multiset diff sees the deleted and inserted lines together.
-                if ordered {
+                if level_policy == OrderPolicy::Ordered {
                     let policy =
                         flush_policy(level_policy, &pending_deleted, &pending_inserted, options);
                     flush_replaced_segments(
