@@ -70,21 +70,36 @@ what each reports, the same at the top level and inside blocks:
 | a line moves into a sibling block | deleted under one, inserted under the other | same | same |
 | a repeated identical line gains or loses a copy | one insert or one delete | same | same |
 
-a key that appears more than once on both sides also gets an `ambiguous_key_match` finding. keys are
-counted within one parent block, except a block header's key hint, which is counted across the whole
-file, so FortiOS `edit 1` under both `config firewall policy` and `config firewall address` gets the
-finding under every policy.
+findings mark where the engine guesses, at the path of the left-hand sibling concerned. a pairing the
+rule forces is not a guess: an identical pair, a key that occurs once in its gap on each side, a run
+with only deletes or only inserts. where the engine picks one of several candidates that would give
+different edits, the sibling it paired gets an `ambiguous_key_match` warning: under `ordered`, a pair
+on key whose key occurs more than once in its gap (below) on either side; under `unordered` and
+`keyed-stable`, a pair of differing siblings where the candidates that share their key differ on
+either side, a block paired with a leaf of its key included. with the generic dialect,
+`r / 1 / r / 2` against `r / 3 / r / 4` (each `r` a block with one child) gets one on each `r`, and
+`r / 1 / r / 2` against a bare `r` one on the first `r`, under every policy.
 
-at the top level, a sibling that an in-order pass cannot pair on its key (on its text under
-`unordered`), that is an added, removed, moved or re-keyed line, is itself flagged
-`diff_unreliable_region` when that leaves an edit: one finding per run of such siblings, at the
-run's first line in the left-hand file, or in the right-hand file when the run has no line on the
-left, as for an added line. the finding does not say which. `ordered` decides run by run,
-`unordered` and `keyed-stable` for all such siblings at once, so there a reorder is flagged too when
-any other such sibling leaves an edit. a line that keeps its key and its place is paired and not
-flagged: EOS `ntp server 10.0.0.1 prefer` changed to `ntp server 10.0.0.1` is one replace with no
-finding under `ordered` and `keyed-stable`, and a flagged delete and insert under `unordered`.
-inside a block nothing is flagged this way.
+under `ordered` and `unordered` these findings are the same at the top level and inside blocks.
+`keyed-stable` pairs the two differently. at the top level it aligns siblings on their keys in order,
+then pairs the siblings of each key identical ones first and the rest by position, and flags a pair
+by position when the candidates between two identical pairs differ on either side. inside a block it
+pairs siblings as a set, like `unordered` but on their keys: identical blocks first, then blocks in
+document order, then a block with a leaf of its key, and flags a pair when the unpaired candidates of
+its key differ on either side. so under `keyed-stable` a change can be flagged at one depth and not
+the other, or in one file order and not the other: `r / 1`, `r`, `t` against `t`, `r / 3` gets no
+finding at the top level, and the reverse gets one.
+
+under `ordered`, siblings the rule below leaves unpaired are compared once more, run by run, by a
+fallback that may pair them out of order. as no sibling deleted in a run shares a key with one
+inserted in it, and a line's key carries its parent's, this pairs nothing unless an override makes
+the run `unordered`, which pairs blocks on their header text and lines on their text. a line in a
+comment or literal region keys apart from a content line of the same text, so with IOS XE,
+`banner motd ^C` / `foo bar` / `^C` against a bare `foo bar` pairs the two `foo bar` lines under
+`--policy-override 0:unordered`. each sibling of the left-hand file the fallback pairs is flagged
+`diff_unreliable_region` at its path (here `[1]`, the left `foo bar`), at the top level and inside
+blocks alike. under `unordered` and `keyed-stable` siblings pair in any order by definition, so
+nothing there is flagged this way.
 
 under `ordered`, siblings pair in two steps, the same at the top level and inside blocks:
 
@@ -114,9 +129,6 @@ $ config-diff --dialect iosxe a.cfg b.cfg
 - ip route 10.0.0.0 255.0.0.0 192.0.2.1 name X
 @@ insert 1 line(s) at key 0x0a50281822e7ed5f @@
 + ip route 10.0.0.0 255.0.0.0 192.0.2.1 name Y
-
-warning [diff_unreliable_region]: diff used fallback segment alignment for this context
-warning [diff_unreliable_region]: diff used fallback segment alignment for this context
 ```
 
 under `unordered` and `keyed-stable`, which of several candidate siblings pairs with which, and so
@@ -206,14 +218,13 @@ report prints them as `at key 0x…`. like the keys above they can change betwee
 codes. each has a `code`, a `level` (`warning` or `info`), a `message` and, where it has them, a
 `path` and a `span`.
 
-- `ambiguous_key_match` (diff.json): a key appears more than once on both sides, so which copy
-  paired with which may be a guess. a block header's key hint counts across the whole file (see
-  order policy).
+- `ambiguous_key_match` (diff.json): a left-hand sibling, at any depth, that the engine paired with
+  one of several candidates sharing its key that would give different edits (see order policy).
 - `unknown_unparsed_construct` (diff.json): a parse finding, below.
-- `diff_unreliable_region` (diff.json and plan.json): in diff.json, a top-level sibling that does
-  not pair in order where that leaves an edit, at a path in either file (see order policy), or a
-  block nested too deep to compare line by line (see plan output). plan.json repeats the second kind
-  where its lines differ.
+- `diff_unreliable_region` (diff.json and plan.json): in diff.json, a left-hand sibling of an
+  `ordered` level, at any depth, that the fallback paired after the in-order rule left it unpaired
+  (see order policy), or a block nested too deep to compare line by line (see plan output).
+  plan.json repeats the second kind where its lines differ.
 - `missing_anchor` (plan.json): an edit the plan cannot place in the left-hand file, which gets no
   action.
 

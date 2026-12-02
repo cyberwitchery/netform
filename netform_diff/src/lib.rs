@@ -73,15 +73,8 @@ pub fn diff_documents(a: &Document, b: &Document, options: DiffOptions) -> Resul
     let b_view = flatten::without_hidden(b_view, &b_cuts);
     let ctx = findings::DiffContext::from_views(&a_view, &b_view);
     let stats = engine::build_stats(&computation.edits);
-    let findings = findings::collect_findings(
-        a,
-        b,
-        &a_view,
-        &b_view,
-        &ctx,
-        &computation.fallback_contexts,
-        &truncated,
-    );
+    let findings =
+        findings::collect_findings(a, b, &a_view, &b_view, &ctx, &computation, &truncated);
     let has_changes =
         !computation.edits.is_empty() || truncated.iter().any(|region| region.differs);
 

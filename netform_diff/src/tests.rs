@@ -73,27 +73,17 @@ fn block_aware_diff_only_reports_changed_children() {
 }
 
 #[test]
-fn ambiguous_duplicate_lines_create_findings() {
+fn identical_duplicate_lines_raise_no_finding() {
     let a = parse_generic("line\nline\nline\n");
     let b = parse_generic("line\nline\nline\n");
 
     let diff = diff_documents(&a, &b, DiffOptions::default()).unwrap();
     assert!(!diff.has_changes);
-    let [finding] = &diff.findings[..] else {
-        panic!("expected one finding, got {:?}", diff.findings);
-    };
-    assert_eq!(finding.code, crate::finding_code::AMBIGUOUS_KEY_MATCH);
-    assert!(
-        finding
-            .message
-            .ends_with("appears 3x on left and 3x on right"),
-        "{}",
-        finding.message
-    );
+    assert!(diff.findings.is_empty(), "{:?}", diff.findings);
 }
 
 #[test]
-fn fallback_alignment_emits_finding() {
+fn a_replacement_sharing_no_line_raises_no_fallback_finding() {
     let a = parse_generic("interface Ethernet1\n  description one\n");
     let b = parse_generic("router bgp 65000\n  neighbor 10.0.0.1 remote-as 65001\n");
 
@@ -104,7 +94,7 @@ fn fallback_alignment_emits_finding() {
         .filter(|f| f.code == crate::finding_code::DIFF_UNRELIABLE_REGION)
         .map(|f| f.path.clone())
         .collect::<Vec<_>>();
-    assert_eq!(unreliable, [Some(Path(vec![0]))]);
+    assert_eq!(unreliable, []);
 }
 
 fn nested(depth: usize, leaves: &[&str]) -> String {
@@ -800,25 +790,37 @@ fn receives_key_hints_from_dialect_documents() {
 }
 
 #[test]
-fn emits_finding_for_ambiguous_extracted_stanza_keys() {
-    let a =
-        parse_iosxe("interface Ethernet1\n  description a\ninterface Ethernet1\n  description b\n");
-    let b =
-        parse_iosxe("interface Ethernet1\n  description a\ninterface Ethernet1\n  description c\n");
+fn a_repeated_stanza_key_is_a_guess_only_where_its_candidates_differ() {
+    let keyed_stable = |left: &str, right: &str| {
+        let diff = diff_documents(
+            &parse_iosxe(left),
+            &parse_iosxe(right),
+            DiffOptions::default().with_order_policy(OrderPolicyConfig {
+                default: OrderPolicy::KeyedStable,
+                overrides: Vec::new(),
+            }),
+        )
+        .unwrap();
+        findings_at(&diff, crate::finding_code::AMBIGUOUS_KEY_MATCH)
+    };
+    let first = "interface Ethernet1\n  description a\n";
+    let second = |text: &str| format!("interface Ethernet1\n  description {text}\n");
 
-    let diff = diff_documents(
-        &a,
-        &b,
-        DiffOptions::default().with_order_policy(OrderPolicyConfig {
-            default: OrderPolicy::KeyedStable,
-            overrides: Vec::new(),
-        }),
-    )
-    .unwrap();
-
-    assert!(diff.findings.iter().any(|f| {
-        f.code == "ambiguous_key_match" && f.message.contains("ambiguous extracted key")
-    }));
+    // the identical pair leaves one candidate a side, so the other pair is forced.
+    assert_eq!(
+        keyed_stable(
+            &format!("{first}{}", second("b")),
+            &format!("{first}{}", second("c"))
+        ),
+        Vec::<Path>::new()
+    );
+    assert_eq!(
+        keyed_stable(
+            &format!("{}{}", second("a"), second("b")),
+            &format!("{}{}", second("c"), second("d"))
+        ),
+        vec![Path(vec![0]), Path(vec![1])]
+    );
 }
 
 // three-policy comparison tests on parsed documents; see the view-level
@@ -1364,11 +1366,11 @@ fn unreliable_regions(diff: &Diff) -> Vec<Path> {
 fn unordered_top_level_flags_the_regions_the_generic_dialect_flags() {
     let cases: [(&[&str], &[&str], Vec<Path>); 3] = [
         (&[ROUTE_1, ROUTE_2], &[ROUTE_2, ROUTE_1], Vec::new()),
-        (&[ROUTE_1, SEQ_10], &[ROUTE_3, SEQ_10], vec![Path(vec![1])]),
+        (&[ROUTE_1, SEQ_10], &[ROUTE_3, SEQ_10], Vec::new()),
         (
             &[ROUTE_1, ROUTE_2, SEQ_10],
             &[ROUTE_2, ROUTE_1, SEQ_5],
-            vec![Path(vec![1]), Path(vec![3])],
+            Vec::new(),
         ),
     ];
 
@@ -1463,5 +1465,173 @@ fn a_document_serialized_before_dialect_properties_fails_to_load() {
 
         let err = serde_json::from_value::<netform_ir::Document>(old).unwrap_err();
         assert_eq!(err.to_string(), format!("missing field `{field}`"));
+    }
+}
+
+fn findings_at(diff: &Diff, code: &str) -> Vec<Path> {
+    diff.findings
+        .iter()
+        .filter(|finding| finding.code == code)
+        .filter_map(|finding| finding.path.clone())
+        .collect()
+}
+
+/// the policies whose findings are the same at the top level and inside a block.
+const ORDER_POLICIES: [OrderPolicy; 2] = [OrderPolicy::Ordered, OrderPolicy::Unordered];
+
+/// each case at the top level and inside a block, with the paths of the block's children.
+fn at_both_depths(left: &str, right: &str) -> [(&'static str, String, String, Vec<usize>); 2] {
+    let nested = |config: &str| -> String {
+        std::iter::once("blk\n".to_string())
+            .chain(config.lines().map(|line| format!(" {line}\n")))
+            .collect()
+    };
+    [
+        ("top level", left.to_string(), right.to_string(), Vec::new()),
+        ("nested", nested(left), nested(right), vec![0]),
+    ]
+}
+
+fn diff_generic(left: &str, right: &str, policy: OrderPolicy) -> Diff {
+    diff_documents(
+        &parse_generic(left),
+        &parse_generic(right),
+        with_policy(policy, Vec::new()),
+    )
+    .unwrap()
+}
+
+/// the cases of #177 where pairing is forced, and some more.
+const FORCED: [(&str, &str, &str); 6] = [
+    ("pure insert", "a\nx\nx\nb\n", "a\nx\nx\nb\nc\n"),
+    ("pure delete", "a\nx\nx\nb\nc\n", "a\nx\nx\nb\n"),
+    ("reorder", "a 1\nb 2\nc 3\nd 4\n", "d 4\nb 2\nc 3\na 1\n"),
+    ("a changed line", "a 1\nb 2\n", "a 1\nb 3\n"),
+    ("unique-key change in place", "r\n 1\ns\n", "r\n 2\ns\n"),
+    ("identical repeats", "r\n 1\nr\n 1\n", "r\n 1\nr\n 1\ns\n"),
+];
+
+/// siblings paired with one of several candidates that share their key and differ, and the
+/// index of each left sibling so paired.
+const GUESSES: [(&str, &str, &str, &[usize]); 3] = [
+    (
+        "#177's third case",
+        "r\n 1\nr\n 2\n",
+        "r\n 3\nr\n 4\n",
+        &[0, 1],
+    ),
+    (
+        "differing blocks against a leaf",
+        "r\n 1\nr\n 2\n",
+        "r\n",
+        &[0],
+    ),
+    (
+        "a leaf against differing blocks",
+        "r\n",
+        "r\n 1\nr\n 2\n",
+        &[0],
+    ),
+];
+
+fn assert_forced_pairings_raise_no_finding(policy: OrderPolicy) {
+    for (name, left, right) in FORCED {
+        for (depth, left, right, _) in at_both_depths(left, right) {
+            let diff = diff_generic(&left, &right, policy);
+            for code in [
+                crate::finding_code::AMBIGUOUS_KEY_MATCH,
+                crate::finding_code::DIFF_UNRELIABLE_REGION,
+            ] {
+                assert_eq!(
+                    findings_at(&diff, code),
+                    Vec::<Path>::new(),
+                    "{policy:?}, {name}, {depth}: {code}"
+                );
+            }
+        }
+    }
+}
+
+fn assert_guesses_are_flagged(policy: OrderPolicy) {
+    for (name, left, right, flagged) in GUESSES {
+        for (depth, left, right, prefix) in at_both_depths(left, right) {
+            let diff = diff_generic(&left, &right, policy);
+            let at = |index: &usize| Path([prefix.clone(), vec![*index]].concat());
+            assert_eq!(
+                findings_at(&diff, crate::finding_code::AMBIGUOUS_KEY_MATCH),
+                flagged.iter().map(at).collect::<Vec<_>>(),
+                "{policy:?}, {name}, {depth}"
+            );
+            assert_eq!(
+                findings_at(&diff, crate::finding_code::DIFF_UNRELIABLE_REGION),
+                Vec::<Path>::new(),
+                "{policy:?}, {name}, {depth}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_forced_pairing_raises_neither_finding_at_any_depth_under_ordered_and_unordered() {
+    for policy in ORDER_POLICIES {
+        assert_forced_pairings_raise_no_finding(policy);
+    }
+}
+
+#[test]
+fn a_pick_among_differing_same_key_candidates_is_a_guess_at_any_depth_under_ordered_and_unordered()
+{
+    for policy in ORDER_POLICIES {
+        assert_guesses_are_flagged(policy);
+    }
+}
+
+/// keyed-stable pairs the top level and a block's children by different rules, so its
+/// findings can differ between the two (docs/diff.md); in these cases they agree.
+#[test]
+fn keyed_stable_flags_the_forced_and_guessed_cases_alike_at_both_depths() {
+    assert_forced_pairings_raise_no_finding(OrderPolicy::KeyedStable);
+    assert_guesses_are_flagged(OrderPolicy::KeyedStable);
+}
+
+/// a line in a comment or literal region keys apart from a content line of the same text, so
+/// the in-order rule leaves the two unpaired, and an `unordered` override on their run makes the
+/// fallback pair them on their text.
+#[test]
+fn a_region_line_the_fallback_pairs_with_a_content_line_is_recorded_at_its_path_at_any_depth() {
+    let banner = (
+        parse_iosxe("hostname r1\nbanner motd ^C\nfoo bar\n^C\nntp server 1.1.1.1\n"),
+        parse_iosxe("hostname r1\nfoo bar\nntp server 1.1.1.1\n"),
+        vec![1],
+        Path(vec![2]),
+    );
+    let comment = (
+        parse_junos("system {\n    host-name r1;\n    /*\n    foo;\n    */\n    ntp;\n}\n"),
+        parse_junos("system {\n    host-name r1;\n    foo;\n    ntp;\n}\n"),
+        vec![0, 1],
+        Path(vec![0, 2]),
+    );
+    for (left, right, prefix, paired) in [banner, comment] {
+        let run_policy = |policy| {
+            with_policy(
+                OrderPolicy::Ordered,
+                vec![OrderPolicyOverride {
+                    context_prefix: prefix.clone(),
+                    policy,
+                }],
+            )
+        };
+        let diff = diff_documents(&left, &right, run_policy(OrderPolicy::Unordered)).unwrap();
+        assert_eq!(
+            findings_at(&diff, crate::finding_code::DIFF_UNRELIABLE_REGION),
+            vec![paired],
+            "{prefix:?}"
+        );
+        let diff = diff_documents(&left, &right, run_policy(OrderPolicy::Ordered)).unwrap();
+        assert_eq!(
+            findings_at(&diff, crate::finding_code::DIFF_UNRELIABLE_REGION),
+            Vec::<Path>::new(),
+            "without the override nothing pairs them: {prefix:?}"
+        );
     }
 }

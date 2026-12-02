@@ -52,9 +52,6 @@
         ]
       }
     ],
-    "finding_codes": [
-      "diff_unreliable_region",
-      "diff_unreliable_region"
-    ]
+    "finding_codes": []
   }
 }
