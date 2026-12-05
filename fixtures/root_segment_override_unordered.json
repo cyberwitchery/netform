@@ -32,6 +32,7 @@
         "at_key": 591125150076594891,
         "left_anchor": null,
         "right_anchor": {"path": [0], "span": {"line": 1, "start_byte": 0, "end_byte": 31}},
+        "context_path": [],
         "lines": [
           {"content_key": 14183441985632536944, "occurrence_key": 591125150076594891, "text": "ip access-list extended ACL-OUT", "path": [0], "span": {"line": 1, "start_byte": 0, "end_byte": 31}},
           {"content_key": 16052889914492902826, "occurrence_key": 6648930559947625516, "text": " permit tcp any any eq 80", "path": [0, 0], "span": {"line": 2, "start_byte": 32, "end_byte": 57}},

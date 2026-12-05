@@ -145,6 +145,7 @@ fn edit_types_match_the_edit_tags() {
             at_key: None,
             left_anchor: None,
             right_anchor: None,
+            context_path: None,
             lines: Vec::new(),
         },
         Edit::Delete {

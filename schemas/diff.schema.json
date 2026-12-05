@@ -57,13 +57,14 @@
     },
     "insert_edit": {
       "type": "object",
-      "required": ["type", "at_key", "left_anchor", "right_anchor", "lines"],
+      "required": ["type", "at_key", "left_anchor", "right_anchor", "context_path", "lines"],
       "additionalProperties": false,
       "properties": {
         "type": { "const": "Insert" },
         "at_key": { "type": ["integer", "null"], "minimum": 0 },
-        "left_anchor": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/edit_anchor" }] },
+        "left_anchor": { "type": "null" },
         "right_anchor": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/edit_anchor" }] },
+        "context_path": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/path" }] },
         "lines": {
           "type": "array",
           "items": { "$ref": "#/$defs/diff_line" }

@@ -152,6 +152,7 @@ fn without_hidden(
         }
         Edit::Insert {
             left_anchor,
+            context_path,
             mut lines,
             ..
         } => {
@@ -161,6 +162,7 @@ fn without_hidden(
                 at_key: Some(at_key),
                 left_anchor,
                 right_anchor: Some(right_anchor),
+                context_path,
                 lines,
             })
         }
@@ -196,6 +198,7 @@ fn without_hidden(
                     at_key: Some(at_key),
                     left_anchor: None,
                     right_anchor: Some(right_anchor),
+                    context_path: None,
                     lines: new_lines,
                 }),
                 (Some((old_at_key, left_anchor)), Some((new_at_key, right_anchor))) => {

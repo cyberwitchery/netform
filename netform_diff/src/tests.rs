@@ -733,15 +733,9 @@ fn build_plan_mixed_edit_types_group_under_same_context() {
             },
             Edit::Insert {
                 at_key: Some(2),
-                left_anchor: Some(EditAnchor {
-                    path: Path(vec![0]),
-                    span: Span {
-                        line: 1,
-                        start_byte: 0,
-                        end_byte: 9,
-                    },
-                }),
+                left_anchor: None,
                 right_anchor: Some(mk_anchor(2)),
+                context_path: Some(Path(vec![0])),
                 lines: vec![mk_line(2, 2, "  shutdown")],
             },
             Edit::Replace {
@@ -1425,35 +1419,147 @@ fn ordered_override_on_a_top_level_block_holds_under_an_unordered_top_level() {
 }
 
 #[test]
-fn inserts_into_a_block_only_the_right_side_has_get_no_left_anchor() {
+fn inserts_into_a_block_only_the_right_side_has_get_no_context() {
     let a = parse_generic("router bgp 1\n  neighbor 1.1.1.1\n");
     let b = parse_generic(
         "router bgp 1\n  neighbor 1.1.1.1\n  vrf A\n    address-family ipv4\n      network 10.0.0.0/8\n",
     );
 
     let diff = diff_documents(&a, &b, with_policy(OrderPolicy::KeyedStable, Vec::new())).unwrap();
-    let mut anchors = diff
+    let mut contexts = diff
         .edits
         .iter()
         .map(|edit| match edit {
             Edit::Insert {
-                left_anchor, lines, ..
+                context_path,
+                lines,
+                ..
             } => (
                 lines[0].text.as_str(),
-                left_anchor.as_ref().map(|anchor| anchor.path.0.clone()),
+                context_path.as_ref().map(|path| path.0.clone()),
             ),
             other => panic!("expected only inserts, got {other:?}"),
         })
         .collect::<Vec<_>>();
-    anchors.sort();
+    contexts.sort();
     assert_eq!(
-        anchors,
+        contexts,
         [
             ("      network 10.0.0.0/8", None),
             ("    address-family ipv4", None),
             ("  vrf A", Some(vec![0])),
         ]
     );
+}
+
+#[test]
+fn an_insert_names_the_left_side_node_its_first_line_goes_under() {
+    use OrderPolicy::{KeyedStable, Ordered, Unordered};
+    type Case<'a> = (
+        &'a str,
+        &'a [OrderPolicy],
+        &'a str,
+        &'a str,
+        Vec<OrderPolicyOverride>,
+        &'a [(&'a str, Option<&'a [usize]>)],
+    );
+    let bgp = "router bgp 1\n  neighbor 1.1.1.1\n";
+    let new_block = "router bgp 1\n  neighbor 1.1.1.1\n  vrf A\n    rd 1:1\n";
+    let afi = "router bgp 1\n  address-family ipv4\n    network 1\n";
+    let override_at_1 = vec![OrderPolicyOverride {
+        context_prefix: vec![1],
+        policy: Unordered,
+    }];
+    let cases: [Case; 8] = [
+        (
+            "top level",
+            &[Ordered, Unordered, KeyedStable],
+            "hostname r1\n",
+            "hostname r1\nntp server 1.1.1.1\n",
+            Vec::new(),
+            &[("ntp server 1.1.1.1", Some(&[]))],
+        ),
+        (
+            "under a matched block",
+            &[Ordered, Unordered, KeyedStable],
+            bgp,
+            "router bgp 1\n  neighbor 1.1.1.1\n  neighbor 2.2.2.2\n",
+            Vec::new(),
+            &[("  neighbor 2.2.2.2", Some(&[0]))],
+        ),
+        (
+            "two blocks down",
+            &[Ordered, Unordered, KeyedStable],
+            afi,
+            "router bgp 1\n  address-family ipv4\n    network 1\n    network 2\n",
+            Vec::new(),
+            &[("    network 2", Some(&[0, 0]))],
+        ),
+        (
+            "by the block's left-side path",
+            &[Ordered, Unordered, KeyedStable],
+            "hostname r1\nrouter bgp 1\n  neighbor 1.1.1.1\n",
+            "router bgp 1\n  neighbor 1.1.1.1\n  neighbor 2.2.2.2\n",
+            Vec::new(),
+            &[("  neighbor 2.2.2.2", Some(&[1]))],
+        ),
+        (
+            "under a leaf that becomes a block",
+            &[Ordered, Unordered, KeyedStable],
+            "vrf A\nhostname r1\n",
+            "vrf A\n  rd 1:1\nhostname r1\n",
+            Vec::new(),
+            &[("  rd 1:1", Some(&[0]))],
+        ),
+        (
+            "a new block in one insert",
+            &[Ordered, Unordered],
+            bgp,
+            new_block,
+            Vec::new(),
+            &[("  vrf A", Some(&[0]))],
+        ),
+        (
+            "a new block's lines in separate inserts",
+            &[KeyedStable],
+            bgp,
+            new_block,
+            Vec::new(),
+            &[("    rd 1:1", None), ("  vrf A", Some(&[0]))],
+        ),
+        (
+            "under an unordered override",
+            &[Ordered, KeyedStable],
+            "hostname r1\nrouter bgp 1\n  neighbor 1.1.1.1\n",
+            "hostname r1\nrouter bgp 1\n  neighbor 2.2.2.2\n  neighbor 1.1.1.1\n",
+            override_at_1,
+            &[("  neighbor 2.2.2.2", Some(&[1]))],
+        ),
+    ];
+    for (name, policies, left, right, overrides, expected) in cases {
+        for &policy in policies {
+            let options = with_policy(policy, overrides.clone());
+            let diff =
+                diff_documents(&parse_generic(left), &parse_generic(right), options).unwrap();
+            let mut contexts = diff
+                .edits
+                .iter()
+                .filter_map(|edit| match edit {
+                    Edit::Insert {
+                        context_path,
+                        lines,
+                        ..
+                    } => Some((
+                        lines[0].text.as_str(),
+                        context_path.as_ref().map(|path| path.0.as_slice()),
+                    )),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            contexts.sort();
+            assert_eq!(contexts, expected, "{name} under {policy:?}");
+        }
+    }
 }
 
 #[test]
