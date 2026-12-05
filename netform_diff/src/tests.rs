@@ -1741,3 +1741,105 @@ fn a_region_line_the_fallback_pairs_with_a_content_line_is_recorded_at_its_path_
         );
     }
 }
+
+fn under_policy(policy: OrderPolicy) -> DiffOptions {
+    DiffOptions::new(Vec::new()).with_order_policy(OrderPolicyConfig {
+        default: policy,
+        overrides: Vec::new(),
+    })
+}
+
+/// each edit as its kind and its old and new lines' unindented texts, sorted.
+fn edits_by_text(diff: &Diff) -> Vec<(&'static str, Vec<&str>, Vec<&str>)> {
+    fn texts(lines: &[DiffLine]) -> Vec<&str> {
+        let mut texts = lines
+            .iter()
+            .map(|line| line.text.trim())
+            .collect::<Vec<_>>();
+        texts.sort_unstable();
+        texts
+    }
+    let mut edits = diff
+        .edits
+        .iter()
+        .map(|edit| match edit {
+            Edit::Insert { lines, .. } => ("insert", Vec::new(), texts(lines)),
+            Edit::Delete { lines, .. } => ("delete", texts(lines), Vec::new()),
+            Edit::Replace {
+                old_lines,
+                new_lines,
+                ..
+            } => ("replace", texts(old_lines), texts(new_lines)),
+        })
+        .collect::<Vec<_>>();
+    edits.sort();
+    edits
+}
+
+#[test]
+fn set_policies_pair_siblings_alike_at_the_top_level_and_inside_a_block() {
+    let wrap = |text: &str| {
+        std::iter::once("w\n".to_string())
+            .chain(text.lines().map(|line| format!("  {line}\n")))
+            .collect::<String>()
+    };
+    let codes = |diff: &Diff| {
+        diff.findings
+            .iter()
+            .map(|finding| finding.code.clone())
+            .collect::<Vec<_>>()
+    };
+    let cases = [
+        ("r\n 1\nr\nt\n", "t\nr\n 3\n"),
+        ("r\n 1\nr\n 2\n", "r\n 3\nr\n 4\n"),
+        ("t\n x\nu\n", "t\nu\n y\n"),
+        ("t\n t\n t\n x\n1\nx\n3\nt\n", "1\nx\n3\nt\n"),
+    ];
+    for policy in [OrderPolicy::Unordered, OrderPolicy::KeyedStable] {
+        for (a, b) in cases.into_iter().flat_map(|(a, b)| [(a, b), (b, a)]) {
+            let top =
+                diff_documents(&parse_generic(a), &parse_generic(b), under_policy(policy)).unwrap();
+            let nested = diff_documents(
+                &parse_generic(&wrap(a)),
+                &parse_generic(&wrap(b)),
+                under_policy(policy),
+            )
+            .unwrap();
+            assert_eq!(
+                edits_by_text(&top),
+                edits_by_text(&nested),
+                "{a:?} -> {b:?} under {policy:?}"
+            );
+            assert_eq!(
+                codes(&top),
+                codes(&nested),
+                "{a:?} -> {b:?} under {policy:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_identical_leaf_pairs_before_a_block_of_its_key_under_set_policies() {
+    let block_and_leaf = parse_generic("t\n t\n t\n x\n1\nx\n3\nt\n");
+    let leaf = parse_generic("1\nx\n3\nt\n");
+    for policy in [OrderPolicy::Unordered, OrderPolicy::KeyedStable] {
+        for (a, b) in [(&block_and_leaf, &leaf), (&leaf, &block_and_leaf)] {
+            let diff = diff_documents(a, b, under_policy(policy)).unwrap();
+            let paths = diff
+                .edits
+                .iter()
+                .flat_map(|edit| match edit {
+                    Edit::Insert { lines, .. } | Edit::Delete { lines, .. } => lines.iter(),
+                    Edit::Replace { .. } => panic!("unexpected replace under {policy:?}"),
+                })
+                .map(|line| line.path.0.clone())
+                .collect::<Vec<_>>();
+            assert_eq!(paths.len(), 4, "{policy:?}: {paths:?}");
+            assert!(
+                paths.iter().all(|path| path[0] == 0),
+                "{policy:?}: {paths:?}"
+            );
+        }
+    }
+}

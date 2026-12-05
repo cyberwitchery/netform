@@ -134,3 +134,44 @@ fn every_fixture_pairs_the_same_siblings_under_ordered_whichever_file_comes_firs
         );
     }
 }
+
+#[test]
+fn every_fixture_pairs_the_same_siblings_under_set_policies_whichever_file_comes_first() {
+    let codes = |diff: &Diff| {
+        let mut codes = diff
+            .findings
+            .iter()
+            .map(|finding| finding.code.clone())
+            .collect::<Vec<_>>();
+        codes.sort_unstable();
+        codes
+    };
+    for fixture in fixtures() {
+        let parse = netform_dialects::find(&fixture.dialect)
+            .unwrap_or_else(|| panic!("{}: unknown dialect {}", fixture.name, fixture.dialect))
+            .parse;
+        let (intended, actual) = (parse(&fixture.intended), parse(&fixture.actual));
+        for policy in [OrderPolicy::Unordered, OrderPolicy::KeyedStable] {
+            let options = DiffOptions::new(fixture.normalization_steps.clone()).with_order_policy(
+                OrderPolicyConfig {
+                    default: policy,
+                    overrides: Vec::new(),
+                },
+            );
+            let forward = diff_documents(&intended, &actual, options.clone()).expect("diff");
+            let backward = diff_documents(&actual, &intended, options).expect("diff");
+            assert_eq!(
+                changed_lines(&forward, false),
+                changed_lines(&backward, true),
+                "{} under {policy:?}",
+                fixture.name
+            );
+            assert_eq!(
+                codes(&forward),
+                codes(&backward),
+                "{} under {policy:?}",
+                fixture.name
+            );
+        }
+    }
+}

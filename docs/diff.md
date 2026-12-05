@@ -80,15 +80,9 @@ either side, a block paired with a leaf of its key included. with the generic di
 `r / 1 / r / 2` against `r / 3 / r / 4` (each `r` a block with one child) gets one on each `r`, and
 `r / 1 / r / 2` against a bare `r` one on the first `r`, under every policy.
 
-under `ordered` and `unordered` these findings are the same at the top level and inside blocks.
-`keyed-stable` pairs the two differently. at the top level it aligns siblings on their keys in order,
-then pairs the siblings of each key identical ones first and the rest by position, and flags a pair
-by position when the candidates between two identical pairs differ on either side. inside a block it
-pairs siblings as a set, like `unordered` but on their keys: identical blocks first, then blocks in
-document order, then a block with a leaf of its key, and flags a pair when the unpaired candidates of
-its key differ on either side. so under `keyed-stable` a change can be flagged at one depth and not
-the other, or in one file order and not the other: `r / 1`, `r`, `t` against `t`, `r / 3` gets no
-finding at the top level, and the reverse gets one.
+these findings are the same at the top level and inside blocks, under every policy, and under
+`unordered` and `keyed-stable` they flag the same pairs whichever file comes first. `r / 1`, `r`, `t`
+against `t`, `r / 3` gets none either way: the two blocks pair, and the leaf `r` is deleted.
 
 under `ordered`, siblings the rule below leaves unpaired are compared once more, run by run, by a
 fallback that may pair them out of order. as no sibling deleted in a run shares a key with one
@@ -131,8 +125,25 @@ $ config-diff --dialect iosxe a.cfg b.cfg
 + ip route 10.0.0.0 255.0.0.0 192.0.2.1 name Y
 ```
 
-under `unordered` and `keyed-stable`, which of several candidate siblings pairs with which, and so
-which lines a change is reported against, is not specified yet and can change between releases.
+under `unordered` and `keyed-stable`, siblings pair as a set, in four steps, the same at the top
+level and inside blocks. a sibling's identity is its key under `keyed-stable`, and its normalized
+text, a block's header text, under `unordered`.
+
+1. identical siblings pair first: a block with a block of its identity that has the same header and
+   the same children in any order, and a leaf with a leaf of its identity and text.
+2. the blocks left pair with the blocks left of their identity.
+3. a block still unpaired pairs with a leaf left of its identity on the other side.
+4. under `keyed-stable`, the leaves left and the lines of the blocks left are grouped by key, and
+   each key's lines form one edit: a replace when both files have some, else a delete or an insert.
+   under `unordered`, the leaves left are deleted or inserted, those with one text in one edit, and
+   each block left is deleted or inserted whole.
+
+in each step the first candidate in one file pairs with the first in the other, the second with the
+second, and so on, so the pairs are the same whichever file comes first. a block pair compares its
+headers, and its children by the rule of their own policy. edits are listed in key order, and as a
+line's key carries its parent's, the same changes can be listed in another order inside a block than
+at the top level. with the generic dialect, `t` with the children `t`, `t` and `x`, then a leaf `t`,
+against a bare `t`, keeps the two `t` leaves paired and deletes the block, at any depth.
 
 ## policy overrides
 
