@@ -199,12 +199,15 @@ same version.
 
 every edit includes both-side anchors where available:
 
-- `left_anchor { path, span }`
-- `right_anchor { path, span }`
+- `left_anchor { path, span }`: the first left-side line the edit deletes or replaces. an `Insert`
+  has none.
+- `right_anchor { path, span }`: the first right-side line the edit inserts or replaces with. a
+  `Delete` has none.
 
-an `Insert` below the top level carries as its `left_anchor` the header of the left-side block its
-lines go into, or the left-side line they become the first children of. it has none at the top
-level, nor when that block exists only on the right.
+an `Insert` also carries `context_path`, the left-side path of the node its first line goes under:
+the header of the left-side block its lines go into, the left-side line they become the first
+children of, or `[]` at the top level. it is `null` when that node is a block only the right side
+has, whose own `Insert` in the same diff adds it: the lines go with that block.
 
 changed lines also carry path/span references for diagnostics.
 
@@ -277,7 +280,8 @@ before the first action. `replace_block.target_path` names the left-side node to
 subtree included, `target_span` is the span of that node's first line, and `intended_lines` are the
 lines that replace it, subtree included, as the right-hand file writes them.
 `apply_line_edits_under_context.context_path` names the left-side block whose children the line
-edits change, a left-side line whose first children they insert, or `[]` for the top level.
+edits change, a left-side line whose first children they insert, or `[]` for the top level. an
+`Insert`'s lines are planned under its own `context_path`.
 
 line edits carry no paths: a delete picks a child of its context by its text. actions come deepest
 first, so everything planned inside a block is applied before its parent's deletes pick among that

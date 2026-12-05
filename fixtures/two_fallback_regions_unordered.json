@@ -36,6 +36,7 @@
         "at_key": 1565826983565814287,
         "left_anchor": null,
         "right_anchor": {"path": [0], "span": {"line": 1, "start_byte": 0, "end_byte": 14}},
+        "context_path": [],
         "lines": [
           {"content_key": 6874255984384703843, "occurrence_key": 1565826983565814287, "text": "interface Eth2", "path": [0], "span": {"line": 1, "start_byte": 0, "end_byte": 14}},
           {"content_key": 9078938366065235165, "occurrence_key": 14846310889950302663, "text": " mtu 9000", "path": [0, 0], "span": {"line": 2, "start_byte": 15, "end_byte": 24}}
@@ -46,6 +47,7 @@
         "at_key": 11353740137540179497,
         "left_anchor": null,
         "right_anchor": {"path": [2], "span": {"line": 5, "start_byte": 47, "end_byte": 61}},
+        "context_path": [],
         "lines": [
           {"content_key": 5348121559642915448, "occurrence_key": 11353740137540179497, "text": "interface Eth4", "path": [2], "span": {"line": 5, "start_byte": 47, "end_byte": 61}},
           {"content_key": 17975743912274940557, "occurrence_key": 2307379303448938193, "text": " mtu 1500", "path": [2, 0], "span": {"line": 6, "start_byte": 62, "end_byte": 71}}

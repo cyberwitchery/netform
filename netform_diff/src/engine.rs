@@ -41,6 +41,37 @@ struct Notes {
     cut_pairs: Vec<(netform_ir::Path, netform_ir::Path)>,
 }
 
+static TOP: netform_ir::Path = netform_ir::Path(Vec::new());
+
+/// the node whose children are being diffed, by its path on each side.
+#[derive(Debug, Clone, Copy)]
+struct Level<'a> {
+    left: &'a netform_ir::Path,
+    right: &'a netform_ir::Path,
+}
+
+impl<'a> Level<'a> {
+    fn top() -> Level<'static> {
+        Level {
+            left: &TOP,
+            right: &TOP,
+        }
+    }
+
+    fn under(left: &'a ComparisonLine, right: &'a ComparisonLine) -> Self {
+        Self {
+            left: &left.path,
+            right: &right.path,
+        }
+    }
+
+    /// the left-side path an insert starting with `first` goes under, or `None` when `first`
+    /// sits inside an inserted block instead.
+    fn context(&self, first: &DiffLine) -> Option<netform_ir::Path> {
+        (crate::util::parent_path(&first.path) == *self.right).then(|| self.left.clone())
+    }
+}
+
 pub(crate) fn diff_views(
     a: &ComparisonView,
     b: &ComparisonView,
@@ -48,11 +79,11 @@ pub(crate) fn diff_views(
 ) -> Result<DiffComputation, DiffError> {
     let mut edits = Vec::new();
     let mut notes = Notes::default();
-    let root = netform_ir::Path(Vec::new());
-    if options.policy_for_path(&root) == OrderPolicy::Unordered {
+    let top = Level::top();
+    if options.policy_for_path(top.left) == OrderPolicy::Unordered {
         diff_unordered_root(&a.lines, &b.lines, options, &mut edits, &mut notes)?;
     } else {
-        diff_segment_level(&a.lines, &b.lines, &root, options, &mut edits, &mut notes)?;
+        diff_segment_level(&a.lines, &b.lines, top, options, &mut edits, &mut notes)?;
     }
     Ok(DiffComputation {
         edits,
@@ -74,6 +105,7 @@ fn diff_unordered_root(
         segment_at(a_lines, 0),
         segment_at(b_lines, 0),
         OrderPolicy::Unordered,
+        Level::top(),
         options,
         edits,
         notes,
@@ -82,22 +114,22 @@ fn diff_unordered_root(
     Ok(())
 }
 
-/// structure-aware sibling matching among the children of `level_path`.
+/// structure-aware sibling matching among the children of `level`.
 ///
-/// segments the lines by their path component at `level_path`'s length, aligns
+/// segments the lines by their path component at `level`'s depth, aligns
 /// segments with Myers, and recurses into each matched block under that block's
-/// own order policy. one policy, resolved from `level_path`, governs the whole
+/// own order policy. one policy, resolved from `level`'s left path, governs the whole
 /// level; an `ordered` level records the siblings its fallback flush pairs.
 fn diff_segment_level(
     a_lines: &[ComparisonLine],
     b_lines: &[ComparisonLine],
-    level_path: &netform_ir::Path,
+    level: Level<'_>,
     options: &DiffOptions,
     edits: &mut Vec<Edit>,
     notes: &mut Notes,
 ) -> Result<(), DiffError> {
-    let depth = level_path.0.len();
-    let level_policy = options.policy_for_path(level_path);
+    let depth = level.left.0.len();
+    let level_policy = options.policy_for_path(level.left);
     let a_segments = segment_at(a_lines, depth);
     let b_segments = segment_at(b_lines, depth);
 
@@ -127,6 +159,7 @@ fn diff_segment_level(
                         &mut pending_deleted,
                         &mut pending_inserted,
                         Flush { policy, ordered },
+                        level,
                         options,
                         edits,
                         notes,
@@ -171,6 +204,7 @@ fn diff_segment_level(
         &mut pending_deleted,
         &mut pending_inserted,
         Flush { policy, ordered },
+        level,
         options,
         edits,
         notes,
@@ -776,40 +810,13 @@ fn diff_matched_segment(
     edits: &mut Vec<Edit>,
     notes: &mut Notes,
 ) -> Result<(), DiffError> {
-    let first_edit = edits.len();
     let (left_header, right_header) = (&left.lines[0], &right.lines[0]);
     if left_header.path.0.len() == CUT_HEADER_DEPTH {
         notes
             .cut_pairs
             .push((left_header.path.clone(), right_header.path.clone()));
     }
-    diff_matched_contents(left, right, options, edits, notes)?;
-    anchor_child_inserts(&mut edits[first_edit..], &left.lines[0], &right.lines[0]);
-    Ok(())
-}
-
-/// gives each insert placed directly under `right_header` the left-side header it pairs with.
-fn anchor_child_inserts(
-    edits: &mut [Edit],
-    left_header: &ComparisonLine,
-    right_header: &ComparisonLine,
-) {
-    for edit in edits {
-        if let Edit::Insert {
-            left_anchor: left_anchor @ None,
-            lines,
-            ..
-        } = edit
-            && lines
-                .first()
-                .is_some_and(|line| crate::util::parent_path(&line.path) == right_header.path)
-        {
-            *left_anchor = Some(EditAnchor {
-                path: left_header.path.clone(),
-                span: left_header.span.clone(),
-            });
-        }
-    }
+    diff_matched_contents(left, right, options, edits, notes)
 }
 
 fn diff_matched_contents(
@@ -819,8 +826,9 @@ fn diff_matched_contents(
     edits: &mut Vec<Edit>,
     notes: &mut Notes,
 ) -> Result<(), DiffError> {
+    let level = Level::under(&left.lines[0], &right.lines[0]);
     if !(left.is_block && right.is_block) {
-        edits.extend(diff_matched_lines(&left.lines, &right.lines));
+        edits.extend(diff_matched_lines(&left.lines, &right.lines, level));
         return Ok(());
     }
 
@@ -844,20 +852,16 @@ fn diff_matched_contents(
     let right_children = &right.lines[1..];
 
     match options.policy_for_path(&left_header.path) {
-        OrderPolicy::Ordered => diff_segment_level(
-            left_children,
-            right_children,
-            &left_header.path,
-            options,
-            edits,
-            notes,
-        )?,
+        OrderPolicy::Ordered => {
+            diff_segment_level(left_children, right_children, level, options, edits, notes)?
+        }
         policy => {
             let depth = left_header.path.0.len();
             let mut chunked = diff_sibling_multiset(
                 segment_at(left_children, depth),
                 segment_at(right_children, depth),
                 policy,
+                level,
                 options,
                 edits,
                 notes,
@@ -880,6 +884,7 @@ fn diff_sibling_multiset(
     deleted: Vec<Segment>,
     inserted: Vec<Segment>,
     policy: OrderPolicy,
+    level: Level<'_>,
     options: &DiffOptions,
     edits: &mut Vec<Edit>,
     notes: &mut Notes,
@@ -917,14 +922,14 @@ fn diff_sibling_multiset(
         .into_iter()
         .flat_map(|segment| segment.lines)
         .collect::<Vec<_>>();
-    let mut chunked = line_diff(&deleted_lines, &inserted_lines, policy)?;
+    let mut chunked = line_diff(&deleted_lines, &inserted_lines, policy, level)?;
     for block in &deleted_blocks {
         let lines = block.lines.iter().map(to_diff_line).collect();
-        chunked.extend(finalize_edit(lines, Vec::new()));
+        chunked.extend(finalize_edit(lines, Vec::new(), level));
     }
     for block in &inserted_blocks {
         let lines = block.lines.iter().map(to_diff_line).collect();
-        chunked.extend(finalize_edit(Vec::new(), lines));
+        chunked.extend(finalize_edit(Vec::new(), lines, level));
     }
     Ok(chunked)
 }
@@ -1172,7 +1177,11 @@ fn header_identity(segment: &Segment, policy: OrderPolicy) -> u64 {
 ///
 /// their content keys are equal by construction, so `normalized` text is the
 /// only thing that can still separate them.
-fn diff_matched_lines(left: &[ComparisonLine], right: &[ComparisonLine]) -> Option<Edit> {
+fn diff_matched_lines(
+    left: &[ComparisonLine],
+    right: &[ComparisonLine],
+    level: Level<'_>,
+) -> Option<Edit> {
     let common = left.len().min(right.len());
     let mut deletes = Vec::new();
     let mut inserts = Vec::new();
@@ -1192,7 +1201,7 @@ fn diff_matched_lines(left: &[ComparisonLine], right: &[ComparisonLine]) -> Opti
         inserts.push(to_diff_line(line));
     }
 
-    finalize_edit(deletes, inserts)
+    finalize_edit(deletes, inserts, level)
 }
 
 /// the policy governing one flush.
@@ -1235,6 +1244,7 @@ fn flush_replaced_segments(
     deleted: &mut Vec<Segment>,
     inserted: &mut Vec<Segment>,
     flush: Flush,
+    level: Level<'_>,
     options: &DiffOptions,
     edits: &mut Vec<Edit>,
     notes: &mut Notes,
@@ -1255,6 +1265,7 @@ fn flush_replaced_segments(
         std::mem::take(deleted),
         std::mem::take(inserted),
         flush.policy,
+        level,
         options,
         edits,
         notes,
@@ -1362,15 +1373,20 @@ fn line_diff(
     a: &[ComparisonLine],
     b: &[ComparisonLine],
     policy: OrderPolicy,
+    level: Level<'_>,
 ) -> Result<Vec<Edit>, DiffError> {
     match policy {
-        OrderPolicy::Ordered => line_diff_ordered(a, b),
-        OrderPolicy::Unordered => Ok(line_diff_unordered(a, b)),
-        OrderPolicy::KeyedStable => Ok(line_diff_keyed_stable(a, b)),
+        OrderPolicy::Ordered => line_diff_ordered(a, b, level),
+        OrderPolicy::Unordered => Ok(line_diff_unordered(a, b, level)),
+        OrderPolicy::KeyedStable => Ok(line_diff_keyed_stable(a, b, level)),
     }
 }
 
-fn line_diff_ordered(a: &[ComparisonLine], b: &[ComparisonLine]) -> Result<Vec<Edit>, DiffError> {
+fn line_diff_ordered(
+    a: &[ComparisonLine],
+    b: &[ComparisonLine],
+    level: Level<'_>,
+) -> Result<Vec<Edit>, DiffError> {
     let a_tokens = a.iter().map(|line| line.content_key).collect::<Vec<_>>();
     let b_tokens = b.iter().map(|line| line.content_key).collect::<Vec<_>>();
     let ops = compute_ops(&a_tokens, &b_tokens)?;
@@ -1383,12 +1399,13 @@ fn line_diff_ordered(a: &[ComparisonLine], b: &[ComparisonLine]) -> Result<Vec<E
 
     // pending lines arrive in diff order and must stay that way, so this path
     // hands them to finalize_edit unsorted.
-    let flush =
-        |edits: &mut Vec<Edit>, deletes: &mut Vec<DiffLine>, inserts: &mut Vec<DiffLine>| {
-            if let Some(edit) = finalize_edit(std::mem::take(deletes), std::mem::take(inserts)) {
-                edits.push(edit);
-            }
-        };
+    let flush = |edits: &mut Vec<Edit>,
+                 deletes: &mut Vec<DiffLine>,
+                 inserts: &mut Vec<DiffLine>| {
+        if let Some(edit) = finalize_edit(std::mem::take(deletes), std::mem::take(inserts), level) {
+            edits.push(edit);
+        }
+    };
 
     for op in ops {
         match op {
@@ -1397,6 +1414,7 @@ fn line_diff_ordered(a: &[ComparisonLine], b: &[ComparisonLine]) -> Result<Vec<E
                 edits.extend(diff_matched_lines(
                     std::slice::from_ref(&a[i]),
                     std::slice::from_ref(&b[j]),
+                    level,
                 ));
                 i += 1;
                 j += 1;
@@ -1416,19 +1434,28 @@ fn line_diff_ordered(a: &[ComparisonLine], b: &[ComparisonLine]) -> Result<Vec<E
     Ok(edits)
 }
 
-fn line_diff_unordered(a: &[ComparisonLine], b: &[ComparisonLine]) -> Vec<Edit> {
-    line_diff_multiset(a, b, unordered_key)
+fn line_diff_unordered(a: &[ComparisonLine], b: &[ComparisonLine], level: Level<'_>) -> Vec<Edit> {
+    line_diff_multiset(a, b, unordered_key, level)
 }
 
 fn unordered_key(line: &ComparisonLine) -> u64 {
     xxhash_rust::xxh3::xxh3_64(line.normalized.as_bytes())
 }
 
-fn line_diff_keyed_stable(a: &[ComparisonLine], b: &[ComparisonLine]) -> Vec<Edit> {
-    line_diff_multiset(a, b, |line| line.content_key)
+fn line_diff_keyed_stable(
+    a: &[ComparisonLine],
+    b: &[ComparisonLine],
+    level: Level<'_>,
+) -> Vec<Edit> {
+    line_diff_multiset(a, b, |line| line.content_key, level)
 }
 
-fn line_diff_multiset<F>(a: &[ComparisonLine], b: &[ComparisonLine], key_fn: F) -> Vec<Edit>
+fn line_diff_multiset<F>(
+    a: &[ComparisonLine],
+    b: &[ComparisonLine],
+    key_fn: F,
+    level: Level<'_>,
+) -> Vec<Edit>
 where
     F: Fn(&ComparisonLine) -> u64,
 {
@@ -1475,7 +1502,11 @@ where
             .map(to_diff_line)
             .collect();
 
-        edits.extend(finalize_chunked_edits(bucket_deletes, bucket_inserts));
+        edits.extend(finalize_chunked_edits(
+            bucket_deletes,
+            bucket_inserts,
+            level,
+        ));
     }
 
     edits
@@ -1485,7 +1516,11 @@ where
 ///
 /// the multiset paths gather lines bucket by bucket, so the chunk has no
 /// meaningful order until it is sorted here.
-fn finalize_chunked_edits(mut deletes: Vec<DiffLine>, mut inserts: Vec<DiffLine>) -> Vec<Edit> {
+fn finalize_chunked_edits(
+    mut deletes: Vec<DiffLine>,
+    mut inserts: Vec<DiffLine>,
+    level: Level<'_>,
+) -> Vec<Edit> {
     deletes.sort_by(|a, b| {
         a.content_key
             .cmp(&b.content_key)
@@ -1499,15 +1534,15 @@ fn finalize_chunked_edits(mut deletes: Vec<DiffLine>, mut inserts: Vec<DiffLine>
             .then_with(|| a.path.0.cmp(&b.path.0))
     });
 
-    finalize_edit(deletes, inserts).into_iter().collect()
+    finalize_edit(deletes, inserts, level).into_iter().collect()
 }
 
-/// builds the edit describing a chunk of deleted and inserted lines, or `None`
-/// when both sides are empty.
+/// builds the edit describing a chunk of deleted and inserted lines among the children
+/// of `level`, or `None` when both sides are empty.
 ///
 /// anchors and keys are taken from the first line of each side, so callers must
 /// pass the lines in the order the edit should report them.
-fn finalize_edit(deletes: Vec<DiffLine>, inserts: Vec<DiffLine>) -> Option<Edit> {
+fn finalize_edit(deletes: Vec<DiffLine>, inserts: Vec<DiffLine>, level: Level<'_>) -> Option<Edit> {
     if !deletes.is_empty() && !inserts.is_empty() {
         return Some(Edit::Replace {
             old_at_key: deletes.first().map(|line| line.occurrence_key),
@@ -1533,6 +1568,7 @@ fn finalize_edit(deletes: Vec<DiffLine>, inserts: Vec<DiffLine>) -> Option<Edit>
             at_key: inserts.first().map(|line| line.occurrence_key),
             left_anchor: None,
             right_anchor: inserts.first().map(to_anchor),
+            context_path: inserts.first().and_then(|line| level.context(line)),
             lines: inserts,
         });
     }
@@ -1799,6 +1835,7 @@ mod tests {
             at_key: Some(1),
             left_anchor: None,
             right_anchor: None,
+            context_path: None,
             lines: vec![
                 DiffLine {
                     content_key: 1,
@@ -1866,6 +1903,7 @@ mod tests {
                 at_key: Some(1),
                 left_anchor: None,
                 right_anchor: None,
+                context_path: None,
                 lines: vec![DiffLine {
                     content_key: 1,
                     occurrence_key: 1,
@@ -1890,6 +1928,7 @@ mod tests {
                 at_key: Some(3),
                 left_anchor: None,
                 right_anchor: None,
+                context_path: None,
                 lines: vec![DiffLine {
                     content_key: 3,
                     occurrence_key: 3,
@@ -3249,7 +3288,7 @@ mod tests {
             ),
         ];
         for (policy, a, b, expected) in cases {
-            let edits = line_diff(a, b, policy).unwrap();
+            let edits = line_diff(a, b, policy, Level::top()).unwrap();
             let shapes: Vec<_> = edits.iter().map(edit_shape).collect();
             assert_eq!(shapes, expected, "{policy:?}: {a:?} -> {b:?}");
         }
@@ -3265,7 +3304,7 @@ mod tests {
             cline("  set allowaccess https", 10, vec![0, 0]),
             cline("  set hostname new", 20, vec![0, 1]),
         ];
-        let edits = line_diff(&a, &b, OrderPolicy::KeyedStable).unwrap();
+        let edits = line_diff(&a, &b, OrderPolicy::KeyedStable, Level::top()).unwrap();
         assert_eq!(edits.len(), 2);
         for edit in &edits {
             match edit {
@@ -3304,12 +3343,12 @@ mod tests {
         ];
 
         // Ordered: content_keys [10, 20] == [10, 20] → matched, each text change a Replace.
-        let ordered = line_diff(&a, &b, OrderPolicy::Ordered).unwrap();
+        let ordered = line_diff(&a, &b, OrderPolicy::Ordered, Level::top()).unwrap();
         assert_eq!(ordered.len(), 2);
         assert!(ordered.iter().all(|e| matches!(e, Edit::Replace { .. })));
 
         // Unordered: four distinct text hashes → 2 Delete + 2 Insert.
-        let unordered = line_diff(&a, &b, OrderPolicy::Unordered).unwrap();
+        let unordered = line_diff(&a, &b, OrderPolicy::Unordered, Level::top()).unwrap();
         assert_eq!(unordered.len(), 4);
         assert_eq!(
             unordered
@@ -3327,7 +3366,7 @@ mod tests {
         );
 
         // KeyedStable: two content_key buckets, each with a text mismatch → 2 Replace.
-        let keyed = line_diff(&a, &b, OrderPolicy::KeyedStable).unwrap();
+        let keyed = line_diff(&a, &b, OrderPolicy::KeyedStable, Level::top()).unwrap();
         assert_eq!(keyed.len(), 2);
         for edit in &keyed {
             assert!(
@@ -3354,12 +3393,12 @@ mod tests {
         ];
 
         // Ordered: reordering detected — at least one edit.
-        let ordered = line_diff(&a, &b, OrderPolicy::Ordered).unwrap();
+        let ordered = line_diff(&a, &b, OrderPolicy::Ordered, Level::top()).unwrap();
         assert!(!ordered.is_empty(), "Ordered treats reordering as a change");
 
         // Unordered: "set allowaccess ping" matches by text hash.
         // "set hostname old" → Delete, "set hostname new" → Insert.
-        let unordered = line_diff(&a, &b, OrderPolicy::Unordered).unwrap();
+        let unordered = line_diff(&a, &b, OrderPolicy::Unordered, Level::top()).unwrap();
         assert_eq!(unordered.len(), 2);
         assert!(
             unordered.iter().any(|e| matches!(e, Edit::Delete { .. })),
@@ -3372,7 +3411,7 @@ mod tests {
 
         // KeyedStable: "set allowaccess ping" matches by content_key 20.
         // content_key 10 paired, text differs → single Replace.
-        let keyed = line_diff(&a, &b, OrderPolicy::KeyedStable).unwrap();
+        let keyed = line_diff(&a, &b, OrderPolicy::KeyedStable, Level::top()).unwrap();
         assert_eq!(keyed.len(), 1);
         assert!(
             matches!(keyed[0], Edit::Replace { .. }),
@@ -3395,9 +3434,9 @@ mod tests {
             cline("  mtu 9000", 20, vec![0, 2]),
         ];
 
-        let ordered = line_diff(&a, &b, OrderPolicy::Ordered).unwrap();
-        let unordered = line_diff(&a, &b, OrderPolicy::Unordered).unwrap();
-        let keyed = line_diff(&a, &b, OrderPolicy::KeyedStable).unwrap();
+        let ordered = line_diff(&a, &b, OrderPolicy::Ordered, Level::top()).unwrap();
+        let unordered = line_diff(&a, &b, OrderPolicy::Unordered, Level::top()).unwrap();
+        let keyed = line_diff(&a, &b, OrderPolicy::KeyedStable, Level::top()).unwrap();
 
         assert!(!ordered.is_empty(), "Ordered detects the reorder");
         assert!(unordered.is_empty(), "Unordered ignores order");
@@ -3413,14 +3452,14 @@ mod tests {
             path: Path(vec![0]),
             span: span(0),
         }];
-        let result = finalize_chunked_edits(vec![], inserts);
+        let result = finalize_chunked_edits(vec![], inserts, Level::top());
         assert_eq!(result.len(), 1);
         assert!(matches!(result[0], Edit::Insert { .. }));
     }
 
     #[test]
     fn finalize_edit_both_empty_is_none() {
-        assert!(finalize_edit(vec![], vec![]).is_none());
+        assert!(finalize_edit(vec![], vec![], Level::top()).is_none());
     }
 
     #[test]
@@ -3436,7 +3475,7 @@ mod tests {
             left_anchor,
             right_anchor,
             ..
-        }) = finalize_edit(deletes, inserts)
+        }) = finalize_edit(deletes, inserts, Level::top())
         else {
             panic!("both sides non-empty yields Replace");
         };
@@ -3450,7 +3489,7 @@ mod tests {
     #[test]
     fn finalize_chunked_edits_sorts_its_own_input() {
         let deletes = vec![dline("second", 20, 1), dline("first", 10, 0)];
-        let result = finalize_chunked_edits(deletes, vec![]);
+        let result = finalize_chunked_edits(deletes, vec![], Level::top());
 
         let [
             Edit::Delete {

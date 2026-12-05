@@ -191,7 +191,7 @@ jq -c '{has_changes, edits: [.edits[].type], findings}' diff.json
 {"has_changes":true,"edits":["Replace","Delete","Delete","Delete","Insert"],"findings":[]}
 ```
 
-the inserted `shutdown` in full. its `left_anchor` is the `interface GigabitEthernet0/0` header it goes under:
+the inserted `shutdown` in full. its `context_path` is the left-side path of the `interface GigabitEthernet0/0` header it goes under:
 
 ```bash
 jq '.edits[4]' diff.json
@@ -201,16 +201,7 @@ jq '.edits[4]' diff.json
 {
   "type": "Insert",
   "at_key": 10856057333777644132,
-  "left_anchor": {
-    "path": [
-      19
-    ],
-    "span": {
-      "line": 32,
-      "start_byte": 848,
-      "end_byte": 876
-    }
-  },
+  "left_anchor": null,
   "right_anchor": {
     "path": [
       19,
@@ -222,6 +213,9 @@ jq '.edits[4]' diff.json
       "end_byte": 873
     }
   },
+  "context_path": [
+    19
+  ],
   "lines": [
     {
       "content_key": 14577105252134500724,

@@ -589,6 +589,7 @@ mod tests {
             at_key: Some(42),
             left_anchor: None,
             right_anchor: None,
+            context_path: None,
             lines: lines
                 .iter()
                 .enumerate()
@@ -744,6 +745,7 @@ mod tests {
                 at_key: None,
                 left_anchor: None,
                 right_anchor: None,
+                context_path: None,
                 lines: vec![make_diff_line_at("new line", 1)],
             }],
             ..Default::default()
@@ -872,6 +874,7 @@ mod tests {
                 at_key: Some(1),
                 left_anchor: None,
                 right_anchor: None,
+                context_path: None,
                 lines: vec![
                     make_diff_line_at("first", 10),
                     make_diff_line_at("second", 11),

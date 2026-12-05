@@ -190,6 +190,9 @@ pub enum Edit {
         at_key: Option<u64>,
         left_anchor: Option<EditAnchor>,
         right_anchor: Option<EditAnchor>,
+        /// the left-side path of the node the first line goes under, empty at the top level,
+        /// or `None` when that node is a block this diff inserts too.
+        context_path: Option<Path>,
         lines: Vec<DiffLine>,
     },
     Delete {

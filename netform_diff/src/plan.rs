@@ -176,21 +176,16 @@ impl<'a> PlanLines<'a> {
                 }
             }
             Edit::Insert {
-                left_anchor,
                 right_anchor,
+                context_path,
                 lines,
                 ..
             } => {
-                let Some(right_anchor) = right_anchor else {
+                if right_anchor.is_none() {
                     findings.push(missing_anchor_finding("insert", "right"));
                     return;
-                };
-                let context = if right_anchor.path.0.len() == 1 {
-                    Some(Path(Vec::new()))
-                } else {
-                    left_anchor.as_ref().map(|anchor| anchor.path.clone())
-                };
-                self.insert(order, lines, Destination::Context(context));
+                }
+                self.insert(order, lines, Destination::Context(context_path.clone()));
             }
             Edit::Delete {
                 left_anchor, lines, ..
@@ -417,13 +412,14 @@ mod tests {
                 (PlanLineEditKind::Replace, "new"),
             ),
             (
-                // the left anchor ([0, 4]) differs from the right parent
+                // the context ([0, 4]) differs from the right parent
                 // ([0, 1]), so placing inserts by their right-hand path fails.
                 "insert",
                 Edit::Insert {
                     at_key: None,
-                    left_anchor: Some(anchor(vec![0, 4], 3)),
+                    left_anchor: None,
                     right_anchor: Some(anchor(vec![0, 1, 2], 5)),
+                    context_path: Some(Path(vec![0, 4])),
                     lines: vec![diff_line("inserted line", vec![0, 1, 2], 5)],
                 },
                 Path(vec![0, 4]),
@@ -556,6 +552,7 @@ mod tests {
                     at_key: None,
                     left_anchor: None,
                     right_anchor: None,
+                    context_path: None,
                     lines: vec![diff_line("new", vec![0], 1)],
                 }],
                 0,
@@ -579,6 +576,7 @@ mod tests {
                     at_key: None,
                     left_anchor: None,
                     right_anchor: Some(anchor(vec![0, 1, 2], 5)),
+                    context_path: None,
                     lines: vec![diff_line("orphan", vec![0, 1, 2], 5)],
                 }],
                 0,
@@ -599,6 +597,7 @@ mod tests {
                         at_key: None,
                         left_anchor: None,
                         right_anchor: None,
+                        context_path: None,
                         lines: vec![],
                     },
                     Edit::Delete {
@@ -627,6 +626,7 @@ mod tests {
                         at_key: None,
                         left_anchor: None,
                         right_anchor: None,
+                        context_path: None,
                         lines: vec![diff_line("orphan", vec![0], 5)],
                     },
                 ],
@@ -657,8 +657,9 @@ mod tests {
         let diff = diff_with_edits(vec![
             Edit::Insert {
                 at_key: None,
-                left_anchor: Some(anchor(vec![0, 1], 2)),
+                left_anchor: None,
                 right_anchor: Some(anchor(vec![0, 1, 2], 3)),
+                context_path: Some(Path(vec![0, 1])),
                 lines: vec![diff_line("line a", vec![0, 1, 2], 3)],
             },
             Edit::Delete {
@@ -705,14 +706,16 @@ mod tests {
         let diff = diff_with_edits(vec![
             Edit::Insert {
                 at_key: None,
-                left_anchor: Some(anchor(vec![0, 1], 2)),
+                left_anchor: None,
                 right_anchor: Some(anchor(vec![0, 1, 2], 3)),
+                context_path: Some(Path(vec![0, 1])),
                 lines: vec![diff_line("first", vec![0, 1, 2], 3)],
             },
             Edit::Insert {
                 at_key: None,
-                left_anchor: Some(anchor(vec![0, 1], 2)),
+                left_anchor: None,
                 right_anchor: Some(anchor(vec![0, 1, 4], 5)),
+                context_path: Some(Path(vec![0, 1])),
                 lines: vec![
                     diff_line("second", vec![0, 1, 4], 5),
                     diff_line("third", vec![0, 1, 4], 6),
@@ -761,8 +764,9 @@ mod tests {
             },
             Edit::Insert {
                 at_key: None,
-                left_anchor: Some(anchor(vec![2], 5)),
+                left_anchor: None,
                 right_anchor: Some(anchor(vec![1, 1], 4)),
+                context_path: Some(Path(vec![2])),
                 lines: vec![diff_line(" description srv1", vec![1, 1], 4)],
             },
         ]);
@@ -794,18 +798,21 @@ mod tests {
                 at_key: None,
                 left_anchor: None,
                 right_anchor: Some(anchor(vec![0, 1, 0], 3)),
+                context_path: None,
                 lines: vec![diff_line("  network 10.0.0.0/8", vec![0, 1, 0], 3)],
             },
             Edit::Insert {
                 at_key: None,
-                left_anchor: Some(anchor(vec![0], 1)),
+                left_anchor: None,
                 right_anchor: Some(anchor(vec![0, 1], 2)),
+                context_path: Some(Path(vec![0])),
                 lines: vec![diff_line(" address-family ipv4", vec![0, 1], 2)],
             },
             Edit::Insert {
                 at_key: None,
-                left_anchor: Some(anchor(vec![0], 1)),
+                left_anchor: None,
                 right_anchor: Some(anchor(vec![0, 2], 4)),
+                context_path: Some(Path(vec![0])),
                 lines: vec![diff_line(" neighbor 1.1.1.1", vec![0, 2], 4)],
             },
         ]);
