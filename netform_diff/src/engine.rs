@@ -79,12 +79,14 @@ pub(crate) fn diff_views(
 ) -> Result<DiffComputation, DiffError> {
     let mut edits = Vec::new();
     let mut notes = Notes::default();
-    let top = Level::top();
-    if options.policy_for_path(top.left) == OrderPolicy::Unordered {
-        diff_unordered_root(&a.lines, &b.lines, options, &mut edits, &mut notes)?;
-    } else {
-        diff_segment_level(&a.lines, &b.lines, top, options, &mut edits, &mut notes)?;
-    }
+    diff_level(
+        &a.lines,
+        &b.lines,
+        Level::top(),
+        options,
+        &mut edits,
+        &mut notes,
+    )?;
     Ok(DiffComputation {
         edits,
         fallback_contexts: notes.fallback_contexts,
@@ -93,33 +95,72 @@ pub(crate) fn diff_views(
     })
 }
 
-/// diffs an unordered top level as nested unordered levels are diffed.
-fn diff_unordered_root(
+/// diffs the children of `level` under the policy its left path resolves to.
+fn diff_level(
     a_lines: &[ComparisonLine],
     b_lines: &[ComparisonLine],
+    level: Level<'_>,
     options: &DiffOptions,
     edits: &mut Vec<Edit>,
     notes: &mut Notes,
 ) -> Result<(), DiffError> {
-    let mut chunked = diff_sibling_multiset(
-        segment_at(a_lines, 0),
-        segment_at(b_lines, 0),
-        OrderPolicy::Unordered,
-        Level::top(),
-        options,
-        edits,
-        notes,
-    )?;
-    edits.append(&mut chunked);
-    Ok(())
+    match options.policy_for_path(level.left) {
+        OrderPolicy::Ordered => diff_segment_level(a_lines, b_lines, level, options, edits, notes),
+        policy => {
+            let depth = level.left.0.len();
+            let (deleted, inserted) = drop_identical_leaves(
+                segment_at(a_lines, depth),
+                segment_at(b_lines, depth),
+                policy,
+            );
+            let mut chunked =
+                diff_sibling_multiset(deleted, inserted, policy, level, options, edits, notes)?;
+            edits.append(&mut chunked);
+            Ok(())
+        }
+    }
 }
 
-/// structure-aware sibling matching among the children of `level`.
+/// drops the leaves of a set level that pair with an identical leaf: in each file's order, as
+/// many of each identity and text as both sides have.
+fn drop_identical_leaves(
+    deleted: Vec<Segment>,
+    inserted: Vec<Segment>,
+    policy: OrderPolicy,
+) -> (Vec<Segment>, Vec<Segment>) {
+    let identity = |leaf: &Segment| (header_identity(leaf, policy), segment_fingerprint(leaf));
+    let mut counts: HashMap<(u64, u64), [usize; 2]> = HashMap::new();
+    for (side, segments) in [&deleted, &inserted].into_iter().enumerate() {
+        for leaf in segments.iter().filter(|segment| !segment.is_block) {
+            counts.entry(identity(leaf)).or_default()[side] += 1;
+        }
+    }
+    for count in counts.values_mut() {
+        *count = [count[0].min(count[1]); 2];
+    }
+    let mut keep = |segments: Vec<Segment>, side: usize| {
+        segments
+            .into_iter()
+            .filter(|segment| {
+                let count = (!segment.is_block)
+                    .then(|| counts.get_mut(&identity(segment)))
+                    .flatten()
+                    .filter(|count| count[side] > 0);
+                count.map(|count| count[side] -= 1).is_none()
+            })
+            .collect::<Vec<_>>()
+    };
+    let deleted = keep(deleted, 0);
+    let inserted = keep(inserted, 1);
+    (deleted, inserted)
+}
+
+/// diffs the children of an `ordered` level.
 ///
-/// segments the lines by their path component at `level`'s depth, aligns
-/// segments with Myers, and recurses into each matched block under that block's
-/// own order policy. one policy, resolved from `level`'s left path, governs the whole
-/// level; an `ordered` level records the siblings its fallback flush pairs.
+/// segments the lines by their path component at `level`'s depth, pairs segments with
+/// `pair_in_order`, and recurses into each pair under its own order policy. the siblings
+/// left unpaired between two pairs are flushed run by run, and the ones the flush pairs
+/// are recorded.
 fn diff_segment_level(
     a_lines: &[ComparisonLine],
     b_lines: &[ComparisonLine],
@@ -129,11 +170,11 @@ fn diff_segment_level(
     notes: &mut Notes,
 ) -> Result<(), DiffError> {
     let depth = level.left.0.len();
-    let level_policy = options.policy_for_path(level.left);
     let a_segments = segment_at(a_lines, depth);
     let b_segments = segment_at(b_lines, depth);
 
-    let (ops, guessed) = align_segments(&a_segments, &b_segments, level_policy)?;
+    let (pairs, guessed) = pair_in_order(&a_segments, &b_segments)?;
+    let ops = ops_from_pairs(a_segments.len(), b_segments.len(), &pairs);
     notes.guessed_pairs.extend(
         guessed
             .into_iter()
@@ -142,7 +183,6 @@ fn diff_segment_level(
 
     let a_count = a_segments.len();
     let b_count = b_segments.len();
-    let ordered = level_policy == OrderPolicy::Ordered;
     let mut a_iter = a_segments.into_iter();
     let mut b_iter = b_segments.into_iter();
     let mut pending_deleted: Vec<Segment> = Vec::new();
@@ -151,20 +191,14 @@ fn diff_segment_level(
     for op in ops {
         match op {
             Op::Equal => {
-                // deferred so the multiset diff sees the deleted and inserted lines together.
-                if ordered {
-                    let policy =
-                        flush_policy(level_policy, &pending_deleted, &pending_inserted, options);
-                    flush_replaced_segments(
-                        &mut pending_deleted,
-                        &mut pending_inserted,
-                        Flush { policy, ordered },
-                        level,
-                        options,
-                        edits,
-                        notes,
-                    )?;
-                }
+                flush_replaced_segments(
+                    &mut pending_deleted,
+                    &mut pending_inserted,
+                    level,
+                    options,
+                    edits,
+                    notes,
+                )?;
 
                 let left = a_iter.next().ok_or(DiffError::EditScriptInconsistency {
                     op: "Equal",
@@ -199,69 +233,14 @@ fn diff_segment_level(
         }
     }
 
-    let policy = flush_policy(level_policy, &pending_deleted, &pending_inserted, options);
     flush_replaced_segments(
         &mut pending_deleted,
         &mut pending_inserted,
-        Flush { policy, ordered },
         level,
         options,
         edits,
         notes,
     )
-}
-
-/// aligns siblings: under `ordered` by `pair_in_order`, otherwise by key, re-pairing
-/// each run of same-key matches identical siblings first.
-///
-/// also returns the left index of each pair that is a guess: under `ordered`, a pair on key
-/// whose key repeats on either side of its gap; otherwise, a pair of differing siblings
-/// where the candidates of either side's gap share its key and differ.
-fn align_segments(
-    a: &[Segment],
-    b: &[Segment],
-    policy: OrderPolicy,
-) -> Result<(Vec<Op>, Vec<usize>), DiffError> {
-    if policy == OrderPolicy::Ordered {
-        let (pairs, guessed) = pair_in_order(a, b)?;
-        return Ok((ops_from_pairs(a.len(), b.len(), &pairs), guessed));
-    }
-    let keys = |segments: &[Segment]| {
-        segments
-            .iter()
-            .map(|segment| segment.segment_key)
-            .collect::<Vec<_>>()
-    };
-    let matches = matched_pairs(&compute_ops(&keys(a), &keys(b))?);
-
-    let mut pairs = Vec::with_capacity(matches.len());
-    let mut guessed = Vec::new();
-    let mut start = 0;
-    while start < matches.len() {
-        let key = a[matches[start].0].segment_key;
-        let end = matches[start..]
-            .iter()
-            .position(|&(left, _)| a[left].segment_key != key)
-            .map_or(matches.len(), |offset| start + offset);
-        let (a_from, b_from) = pairs
-            .last()
-            .map_or((0, 0), |&(left, right)| (left + 1, right + 1));
-        let (a_to, b_to) = matches.get(end).copied().unwrap_or((a.len(), b.len()));
-        let with_key = |segments: &[Segment], range: std::ops::Range<usize>| {
-            range
-                .filter(|&index| segments[index].segment_key == key)
-                .collect::<Vec<_>>()
-        };
-        pairs.extend(pair_identical_first(
-            a,
-            b,
-            &with_key(a, a_from..a_to),
-            &with_key(b, b_from..b_to),
-            &mut guessed,
-        )?);
-        start = end;
-    }
-    Ok((ops_from_pairs(a.len(), b.len(), &pairs), guessed))
 }
 
 /// the left index of each pair that is a guess.
@@ -695,84 +674,6 @@ fn common_len(a: &[u64], b: &[u64]) -> usize {
     0
 }
 
-/// the (left, right) index of every segment pair `ops` matches.
-fn matched_pairs(ops: &[Op]) -> Vec<(usize, usize)> {
-    let (mut left, mut right) = (0, 0);
-    let mut pairs = Vec::new();
-    for op in ops {
-        match op {
-            Op::Equal => {
-                pairs.push((left, right));
-                left += 1;
-                right += 1;
-            }
-            Op::Delete => left += 1,
-            Op::Insert => right += 1,
-        }
-    }
-    pairs
-}
-
-/// pairs identical siblings first, then the rest by position between those pairs, adding to
-/// `guessed` the left sibling of each such pair whose gap holds differing siblings on either
-/// side: all of them share a key, so the position picked one of several candidates.
-fn pair_identical_first(
-    a: &[Segment],
-    b: &[Segment],
-    left: &[usize],
-    right: &[usize],
-    guessed: &mut Vec<usize>,
-) -> Result<Vec<(usize, usize)>, DiffError> {
-    let fingerprints = |segments: &[Segment], indices: &[usize]| {
-        indices
-            .iter()
-            .map(|&index| segment_fingerprint(&segments[index]))
-            .collect::<Vec<_>>()
-    };
-    let (a_prints, b_prints) = (fingerprints(a, left), fingerprints(b, right));
-    let ops = compute_ops(&a_prints, &b_prints)?;
-
-    let mut pairs = Vec::new();
-    let (mut gap_left, mut gap_right) = (Vec::new(), Vec::new());
-    let mut close_gap =
-        |pairs: &mut Vec<(usize, usize)>, gap_left: &mut Vec<usize>, gap_right: &mut Vec<usize>| {
-            let differ = |gap: &[usize], prints: &[u64]| {
-                gap.windows(2)
-                    .any(|pair| prints[pair[0]] != prints[pair[1]])
-            };
-            if differ(gap_left, &a_prints) || differ(gap_right, &b_prints) {
-                guessed.extend(gap_left.iter().take(gap_right.len()).map(|&at| left[at]));
-            }
-            pairs.extend(
-                gap_left
-                    .drain(..)
-                    .zip(gap_right.drain(..))
-                    .map(|(x, y)| (left[x], right[y])),
-            );
-        };
-    let (mut i, mut j) = (0, 0);
-    for op in ops {
-        match op {
-            Op::Equal => {
-                close_gap(&mut pairs, &mut gap_left, &mut gap_right);
-                pairs.push((left[i], right[j]));
-                i += 1;
-                j += 1;
-            }
-            Op::Delete => {
-                gap_left.push(i);
-                i += 1;
-            }
-            Op::Insert => {
-                gap_right.push(j);
-                j += 1;
-            }
-        }
-    }
-    close_gap(&mut pairs, &mut gap_left, &mut gap_right);
-    Ok(pairs)
-}
-
 /// hashes a segment's lines in order, so equal fingerprints mean identical siblings.
 fn segment_fingerprint(segment: &Segment) -> u64 {
     let mut hasher = xxhash_rust::xxh3::Xxh3Default::new();
@@ -848,29 +749,14 @@ fn diff_matched_contents(
         });
     }
 
-    let left_children = &left.lines[1..];
-    let right_children = &right.lines[1..];
-
-    match options.policy_for_path(&left_header.path) {
-        OrderPolicy::Ordered => {
-            diff_segment_level(left_children, right_children, level, options, edits, notes)?
-        }
-        policy => {
-            let depth = left_header.path.0.len();
-            let mut chunked = diff_sibling_multiset(
-                segment_at(left_children, depth),
-                segment_at(right_children, depth),
-                policy,
-                level,
-                options,
-                edits,
-                notes,
-            )?;
-            edits.append(&mut chunked);
-        }
-    }
-
-    Ok(())
+    diff_level(
+        &left.lines[1..],
+        &right.lines[1..],
+        level,
+        options,
+        edits,
+        notes,
+    )
 }
 
 /// diffs two sets of siblings without regard to their order.
@@ -1204,46 +1090,27 @@ fn diff_matched_lines(
     finalize_edit(deletes, inserts, level)
 }
 
-/// the policy governing one flush.
-///
-/// only the per-run flush an `Ordered` level performs keys on a sibling's own
-/// path; a merged flush spans siblings and takes the level policy.
-fn flush_policy(
-    level_policy: OrderPolicy,
-    deleted: &[Segment],
-    inserted: &[Segment],
-    options: &DiffOptions,
-) -> OrderPolicy {
-    if level_policy != OrderPolicy::Ordered {
-        return level_policy;
-    }
+/// the policy one run of an `ordered` level's unpaired siblings is flushed under: the one
+/// its first sibling's own path resolves to.
+fn flush_policy(deleted: &[Segment], inserted: &[Segment], options: &DiffOptions) -> OrderPolicy {
     deleted
         .first()
         .or(inserted.first())
         .and_then(|segment| segment.lines.first())
-        .map_or(level_policy, |line| options.policy_for_path(&line.path))
+        .map_or(OrderPolicy::Ordered, |line| {
+            options.policy_for_path(&line.path)
+        })
 }
 
-/// how one flush of unpaired siblings runs.
-#[derive(Debug, Clone, Copy)]
-struct Flush {
-    /// the policy the fallback pairs them under.
-    policy: OrderPolicy,
-    /// whether they are left over from the in-order rule of an `ordered` level, so that any
-    /// pairing among them is the fallback's.
-    ordered: bool,
-}
-
-/// diffs accumulated non-matching segments: blocks sharing a header identity
-/// are paired, and the rest go to a coarse line-level fallback.
+/// diffs one run of the siblings an `ordered` level's in-order rule left unpaired: blocks
+/// sharing a header identity are paired, and the rest go to a coarse line-level fallback.
 ///
-/// after an `ordered` level's in-order rule, records each deleted sibling the fallback
-/// paired with an inserted one, as a block or by a line of it: a sibling none of whose
-/// lines is left out of the edits was paired with nothing.
+/// records each deleted sibling the fallback paired with an inserted one, as a block or by
+/// a line of it: a sibling none of whose lines is left out of the edits was paired with
+/// nothing.
 fn flush_replaced_segments(
     deleted: &mut Vec<Segment>,
     inserted: &mut Vec<Segment>,
-    flush: Flush,
     level: Level<'_>,
     options: &DiffOptions,
     edits: &mut Vec<Edit>,
@@ -1253,18 +1120,19 @@ fn flush_replaced_segments(
         return Ok(());
     }
 
-    let heads = match flush.ordered && !inserted.is_empty() {
-        true => deleted
+    let policy = flush_policy(deleted, inserted, options);
+    let heads = match inserted.is_empty() {
+        false => deleted
             .iter()
             .map(|segment| (segment.lines[0].path.clone(), segment.lines.len()))
             .collect(),
-        false => Vec::new(),
+        true => Vec::new(),
     };
     let first_edit = edits.len();
     let mut fallback = diff_sibling_multiset(
         std::mem::take(deleted),
         std::mem::take(inserted),
-        flush.policy,
+        policy,
         level,
         options,
         edits,
