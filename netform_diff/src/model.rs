@@ -149,7 +149,9 @@ pub type NormalizeOptions = DiffOptions;
 /// one normalized line in the internal comparison view.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComparisonLine {
+    /// the line's key: siblings pair on it under `ordered` and `keyed-stable`.
     pub content_key: u64,
+    /// tells lines that share a `content_key` apart in the output; it pairs nothing.
     pub occurrence_key: u64,
     pub key_hint: Option<String>,
     pub normalized: String,
@@ -326,7 +328,6 @@ pub struct PlanFinding {
 #[serde(rename_all = "snake_case")]
 pub enum KeyKind {
     Line,
-    BlockHeader,
     BlockFooter,
 }
 
@@ -335,7 +336,6 @@ impl KeyKind {
     fn as_bytes(self) -> &'static [u8] {
         match self {
             Self::Line => b"Line",
-            Self::BlockHeader => b"BlockHeader",
             Self::BlockFooter => b"BlockFooter",
         }
     }
@@ -556,13 +556,6 @@ mod tests {
                 TriviaKind::Content,
                 "permit any",
                 18420076534913794359,
-            ),
-            (
-                12345,
-                KeyKind::BlockHeader,
-                TriviaKind::Blank,
-                "interface Ethernet0",
-                14754298625020664521,
             ),
             (
                 u64::MAX,

@@ -19,8 +19,14 @@ pub(crate) enum Op {
 #[derive(Debug, Clone)]
 struct Segment {
     lines: Vec<ComparisonLine>,
-    segment_key: u64,
     is_block: bool,
+}
+
+impl Segment {
+    /// the `content_key` of the sibling's first line.
+    fn key(&self) -> u64 {
+        self.lines[0].content_key
+    }
 }
 
 #[derive(Debug, Default)]
@@ -267,7 +273,7 @@ fn pair_in_order(
             .iter()
             .map(|segment| {
                 let mut hasher = xxhash_rust::xxh3::Xxh3Default::new();
-                hasher.update(&segment.segment_key.to_le_bytes());
+                hasher.update(&segment.key().to_le_bytes());
                 hasher.update(&segment_fingerprint(segment).to_le_bytes());
                 hasher.digest()
             })
@@ -298,7 +304,7 @@ fn guessed_key_pairs(
     let counts = |segments: &[Segment]| {
         let mut counts: HashMap<u64, usize> = HashMap::new();
         for segment in segments {
-            *counts.entry(segment.segment_key).or_default() += 1;
+            *counts.entry(segment.key()).or_default() += 1;
         }
         counts
     };
@@ -318,7 +324,7 @@ fn guessed_key_pairs(
         if !gap.is_empty() {
             let (left, right) = (counts(&a[from.0..i]), counts(&b[from.1..j]));
             guessed.extend(gap.drain(..).filter(|&left_index| {
-                let key = a[left_index].segment_key;
+                let key = a[left_index].key();
                 left[&key] > 1 || right.get(&key).is_some_and(|&count| count > 1)
             }));
         }
@@ -346,10 +352,10 @@ fn pair_identical_then_keyed(
     let keyed = |side: &[Segment], other: &[Segment]| -> Vec<usize> {
         let other = other
             .iter()
-            .map(|segment| segment.segment_key)
+            .map(|segment| segment.key())
             .collect::<std::collections::HashSet<_>>();
         (0..side.len())
-            .filter(|&index| other.contains(&side[index].segment_key))
+            .filter(|&index| other.contains(&side[index].key()))
             .collect()
     };
     let (a_index, b_index) = (keyed(a, b), keyed(b, a));
@@ -429,14 +435,8 @@ fn pair_segment(
     // starts at the first.
     let a_index = a_index.iter().rev().copied().collect::<Vec<_>>();
     let b_index = b_index.iter().rev().copied().collect::<Vec<_>>();
-    let a_keys = a_index
-        .iter()
-        .map(|&i| a[i].segment_key)
-        .collect::<Vec<_>>();
-    let b_keys = b_index
-        .iter()
-        .map(|&j| b[j].segment_key)
-        .collect::<Vec<_>>();
+    let a_keys = a_index.iter().map(|&i| a[i].key()).collect::<Vec<_>>();
+    let b_keys = b_index.iter().map(|&j| b[j].key()).collect::<Vec<_>>();
     let a_same = a_index.iter().map(|&i| a_ids[i]).collect::<Vec<_>>();
     let b_same = b_index.iter().map(|&j| b_ids[j]).collect::<Vec<_>>();
     let a_lines = a_index
@@ -1054,8 +1054,8 @@ fn tree_fingerprint(lines: &[ComparisonLine]) -> u64 {
 /// the key siblings are paired on, matching how `policy` buckets lines.
 fn header_identity(segment: &Segment, policy: OrderPolicy) -> u64 {
     match policy {
-        OrderPolicy::Unordered => unordered_key(&segment.lines[0]),
-        OrderPolicy::Ordered | OrderPolicy::KeyedStable => segment.segment_key,
+        OrderPolicy::Unordered => text_key(&segment.lines[0]),
+        OrderPolicy::Ordered | OrderPolicy::KeyedStable => segment.key(),
     }
 }
 
@@ -1229,12 +1229,7 @@ fn segment_at(lines: &[ComparisonLine], depth: usize) -> Vec<Segment> {
 
 fn lines_to_segment(lines: Vec<ComparisonLine>, depth: usize) -> Segment {
     let is_block = lines.iter().any(|line| line.path.0.len() > depth + 1);
-    let segment_key = lines.first().map(|line| line.content_key).unwrap_or(0);
-    Segment {
-        lines,
-        segment_key,
-        is_block,
-    }
+    Segment { lines, is_block }
 }
 
 fn line_diff(
@@ -1303,10 +1298,11 @@ fn line_diff_ordered(
 }
 
 fn line_diff_unordered(a: &[ComparisonLine], b: &[ComparisonLine], level: Level<'_>) -> Vec<Edit> {
-    line_diff_multiset(a, b, unordered_key, level)
+    line_diff_multiset(a, b, text_key, level)
 }
 
-fn unordered_key(line: &ComparisonLine) -> u64 {
+/// a line's normalized text, hashed: its key under `unordered`.
+fn text_key(line: &ComparisonLine) -> u64 {
     xxhash_rust::xxh3::xxh3_64(line.normalized.as_bytes())
 }
 
@@ -1836,8 +1832,8 @@ mod tests {
         ]);
         let segs = segment_at(&v.lines, 0);
         assert_eq!(segs.len(), 2);
-        assert_eq!(segs[0].segment_key, 100);
-        assert_eq!(segs[1].segment_key, 200);
+        assert_eq!(segs[0].key(), 100);
+        assert_eq!(segs[1].key(), 200);
     }
 
     #[test]

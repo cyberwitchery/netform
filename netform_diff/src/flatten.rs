@@ -24,6 +24,14 @@ pub(crate) struct Cut {
     pub(crate) hidden: usize,
 }
 
+/// what a line is to the block it belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Line,
+    Header,
+    Footer,
+}
+
 #[derive(Debug, Default)]
 struct KeyAllocator<'d> {
     counters: HashMap<u64, u64>,
@@ -34,14 +42,14 @@ impl KeyAllocator<'_> {
     fn next_keys(
         &mut self,
         parent_signature: u64,
-        kind: KeyKind,
+        role: Role,
         trivia: TriviaKind,
         normalized_for_key: &str,
     ) -> (u64, u64) {
         // a header keys as a line, so a statement keeps its key with or without children.
-        let kind = match kind {
-            KeyKind::BlockHeader => KeyKind::Line,
-            kind => kind,
+        let kind = match role {
+            Role::Line | Role::Header => KeyKind::Line,
+            Role::Footer => KeyKind::BlockFooter,
         };
         let content_key = derive_content_key(parent_signature, kind, trivia, normalized_for_key);
 
@@ -111,13 +119,13 @@ fn push_comparison_line(
     out: &mut Vec<ComparisonLine>,
     keys: &mut KeyAllocator<'_>,
     parent_signature: u64,
-    kind: KeyKind,
+    role: Role,
     line: &netform_ir::LineNode,
     normalized: String,
     path: &[usize],
 ) -> u64 {
     let key_material = key_material_for_line(
-        kind,
+        role,
         line.trivia,
         line.key_hint.as_deref(),
         normalized.as_str(),
@@ -125,7 +133,7 @@ fn push_comparison_line(
     );
     let (content_key, occurrence_key) = keys.next_keys(
         parent_signature,
-        kind,
+        role,
         line.trivia,
         key_material.for_hash.as_str(),
     );
@@ -167,7 +175,7 @@ fn flatten_node(
                     &mut out.lines,
                     keys,
                     parent_signature,
-                    KeyKind::Line,
+                    Role::Line,
                     line,
                     normalized,
                     path,
@@ -186,7 +194,7 @@ fn flatten_node(
                     &mut out.lines,
                     keys,
                     parent_signature,
-                    KeyKind::BlockHeader,
+                    Role::Header,
                     &block.header,
                     normalized,
                     path,
@@ -233,7 +241,7 @@ fn flatten_node(
                             &mut out.lines,
                             keys,
                             header_content_key,
-                            KeyKind::BlockFooter,
+                            Role::Footer,
                             footer,
                             footer_normalized,
                             path,
@@ -400,21 +408,21 @@ struct KeyMaterial {
 }
 
 fn key_material_for_line(
-    kind: KeyKind,
+    role: Role,
     trivia: TriviaKind,
     key_hint: Option<&str>,
     normalized: &str,
     annotations: &[String],
 ) -> KeyMaterial {
     if trivia == TriviaKind::Content
-        && kind != KeyKind::BlockFooter
+        && role != Role::Footer
         && let Some(hint) = key_hint
     {
         // leaf hints (e.g. FortiOS `set:<field>`) repeat across many sibling
         // blocks and would flood extracted-key ambiguity findings.
         return KeyMaterial {
             for_hash: format!("subkey:{hint}"),
-            hint: (kind == KeyKind::BlockHeader).then(|| hint.to_string()),
+            hint: (role == Role::Header).then(|| hint.to_string()),
         };
     }
 

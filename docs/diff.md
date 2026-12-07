@@ -200,6 +200,21 @@ each comparable line carries:
 both keys are hashes that can change between releases, so compare them only between outputs of the
 same version.
 
+the engine compares siblings by four identities, all taken from these fields:
+
+- key: the `content_key` of a sibling's first line, a block's header. siblings pair on it under
+  `ordered` and `keyed-stable`, and `keyed-stable` groups lines by it.
+- text: a hash of a line's normalized text, a block's of its header. siblings pair on it under
+  `unordered`, and `unordered` groups lines by it.
+- contents: the depth and normalized text of each of a sibling's lines, children included, in
+  order. two siblings of one identity with the same contents are identical under `ordered`, and two
+  leaves are under `unordered` and `keyed-stable`.
+- tree: a block's header text and the trees of its children, in any order. two blocks of one
+  identity with the same tree are identical under `unordered` and `keyed-stable`.
+
+`occurrence_key` pairs nothing: it labels lines and edits in the output, and inside an `unordered`
+or `keyed-stable` edit, lines that share a `content_key` are listed in its order.
+
 ## edits
 
 `Diff.edits` holds grouped edit-script operations:
