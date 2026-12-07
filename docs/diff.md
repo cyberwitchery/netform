@@ -84,16 +84,13 @@ these findings are the same at the top level and inside blocks, under every poli
 `unordered` and `keyed-stable` they flag the same pairs whichever file comes first. `r / 1`, `r`, `t`
 against `t`, `r / 3` gets none either way: the two blocks pair, and the leaf `r` is deleted.
 
-under `ordered`, siblings the rule below leaves unpaired are compared once more, run by run, by a
-fallback that may pair them out of order. as no sibling deleted in a run shares a key with one
-inserted in it, and a line's key carries its parent's, this pairs nothing unless an override makes
-the run `unordered`, which pairs blocks on their header text and lines on their text. a line in a
-comment or literal region keys apart from a content line of the same text, so with IOS XE,
-`banner motd ^C` / `foo bar` / `^C` against a bare `foo bar` pairs the two `foo bar` lines under
-`--policy-override 0:unordered`. each sibling of the left-hand file the fallback pairs is flagged
-`diff_unreliable_region` at its path (here `[1]`, the left `foo bar`), at the top level and inside
-blocks alike. under `unordered` and `keyed-stable` siblings pair in any order by definition, so
-nothing there is flagged this way.
+under `ordered`, the siblings the rule below leaves unpaired between two pairs are one run: its
+siblings in the left-hand file are deleted and those in the right-hand file inserted, as one replace
+when both files have some, at the top level and inside blocks alike. an override on one of them does
+not change this, as it sets the policy of that node's children only. a line in a comment or literal
+region keys apart from a content line of the same text, so with IOS XE, `banner motd ^C` / `foo bar`
+/ `^C` against a bare `foo bar` is one replace of the banner's three lines by `foo bar`, with or
+without `--policy-override 0:unordered`.
 
 under `ordered`, siblings pair in two steps, the same at the top level and inside blocks:
 
@@ -155,10 +152,8 @@ the whole file.
 
 the flag may be repeated. each level takes the policy of the longest PATH that names it or one of
 its ancestors (of the first flag, if that PATH is given twice), and `--order-policy` where none
-does. under an `ordered` level, though, a run of siblings that do not pair is compared under the
-policy of its first sibling's own path, so an override on a line with no children can change how the
-run it starts is reported; like pairing under `unordered` and `keyed-stable`, this is not specified
-yet.
+does. the level a node sits in keeps its own policy, so an override on a line with no children
+changes nothing.
 
 with this `a.cfg`, and a `b.cfg` that swaps the interface's two lines, `ordered` reports the swap
 and an override on `interface Ethernet1` (path `1`) ignores it:
@@ -250,10 +245,8 @@ codes. each has a `code`, a `level` (`warning` or `info`), a `message` and, wher
 - `ambiguous_key_match` (diff.json): a left-hand sibling, at any depth, that the engine paired with
   one of several candidates sharing its key that would give different edits (see order policy).
 - `unknown_unparsed_construct` (diff.json): a parse finding, below.
-- `diff_unreliable_region` (diff.json and plan.json): in diff.json, a left-hand sibling of an
-  `ordered` level, at any depth, that the fallback paired after the in-order rule left it unpaired
-  (see order policy), or a block nested too deep to compare line by line (see plan output).
-  plan.json repeats the second kind where its lines differ.
+- `diff_unreliable_region` (diff.json and plan.json): a block nested too deep to compare line by
+  line (see plan output). plan.json repeats it where its lines differ.
 - `missing_anchor` (plan.json): an edit the plan cannot place in the left-hand file, which gets no
   action.
 

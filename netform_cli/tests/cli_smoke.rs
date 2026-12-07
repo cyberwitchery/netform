@@ -652,15 +652,17 @@ fn config_diff_policy_override_on_a_renamed_root_segment() {
     )
     .expect("write right");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_config-diff"))
-        .arg("--dialect")
-        .arg("iosxe")
-        .arg("--policy-override")
-        .arg("0:unordered")
-        .arg(&left)
-        .arg(&right)
-        .output()
-        .expect("run config-diff with an override on a renamed root segment");
+    let run = |overrides: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_config-diff"))
+            .arg("--dialect")
+            .arg("iosxe")
+            .args(overrides)
+            .arg(&left)
+            .arg(&right)
+            .output()
+            .expect("run config-diff on a renamed root segment")
+    };
+    let output = run(&["--policy-override", "0:unordered"]);
 
     assert_eq!(output.status.code(), Some(1));
     let stdout = strip_ansi(&String::from_utf8_lossy(&output.stdout));
@@ -670,11 +672,10 @@ fn config_diff_policy_override_on_a_renamed_root_segment() {
         "the rename must still be reported: {stdout}"
     );
     assert!(
-        stdout.contains("@@ delete 3 line(s)")
-            && stdout.contains("@@ insert 3 line(s)")
-            && !stdout.contains("@@ replace"),
-        "--policy-override 0:unordered must report each ACL whole, not the ordered replace: {stdout}"
+        stdout.contains("@@ replace 3 line(s)") && !stdout.contains("@@ delete"),
+        "the renamed ACL is one replace under an override on it too: {stdout}"
     );
+    assert_eq!(output.stdout, run(&[]).stdout);
 }
 
 #[test]
