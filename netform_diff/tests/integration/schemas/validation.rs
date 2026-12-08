@@ -14,6 +14,8 @@ use netform_diff::{
 use netform_ir::{Document, parse_generic};
 use serde_json::{Value, json};
 
+use crate::support::nested;
+
 fn json_files(dir: &str) -> Vec<(PathBuf, Value)> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(dir);
     let mut paths = fs::read_dir(&dir)
@@ -250,15 +252,6 @@ fn every_fixture_diff_and_plan_validate_under_each_order_policy() {
             );
         }
     }
-}
-
-/// `leaves` under `depth` nested blocks.
-fn nested(depth: usize, leaves: &[&str]) -> String {
-    let headers = (0..depth).map(|level| format!("{}level{level}\n", " ".repeat(level)));
-    let leaves = leaves
-        .iter()
-        .map(|leaf| format!("{}{leaf}\n", " ".repeat(depth)));
-    headers.chain(leaves).collect()
 }
 
 fn tags<'a>(items: &'a Value, key: &'a str) -> impl Iterator<Item = &'a str> {

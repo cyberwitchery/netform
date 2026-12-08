@@ -87,6 +87,3 @@ pub fn diff_documents(a: &Document, b: &Document, options: DiffOptions) -> Resul
         findings,
     })
 }
-
-#[cfg(test)]
-mod tests;

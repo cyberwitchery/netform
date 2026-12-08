@@ -163,3 +163,158 @@ fn preserves_first_seen_action_order_when_grouping_line_actions() {
     ));
     assert!(matches!(plan.actions[1], PlanAction::ReplaceBlock { .. }));
 }
+
+#[test]
+fn build_plan_replace_of_sibling_lines_deletes_them_and_inserts_under_their_context() {
+    let anchor = EditAnchor {
+        path: Path(vec![0, 1]),
+        span: Span {
+            line: 2,
+            start_byte: 10,
+            end_byte: 27,
+        },
+    };
+    let diff = Diff {
+        edits: vec![Edit::Replace {
+            old_at_key: Some(1),
+            new_at_key: Some(2),
+            left_anchor: Some(anchor),
+            right_anchor: None,
+            old_lines: vec![
+                DiffLine {
+                    content_key: 1,
+                    occurrence_key: 1,
+                    text: "  description old-a".to_string(),
+                    path: Path(vec![0, 1]),
+                    span: Span {
+                        line: 2,
+                        start_byte: 10,
+                        end_byte: 29,
+                    },
+                },
+                DiffLine {
+                    content_key: 11,
+                    occurrence_key: 11,
+                    text: "  description old-b".to_string(),
+                    path: Path(vec![0, 2]),
+                    span: Span {
+                        line: 3,
+                        start_byte: 30,
+                        end_byte: 49,
+                    },
+                },
+            ],
+            new_lines: vec![DiffLine {
+                content_key: 2,
+                occurrence_key: 2,
+                text: "  description merged".to_string(),
+                path: Path(vec![0, 1]),
+                span: Span {
+                    line: 2,
+                    start_byte: 10,
+                    end_byte: 30,
+                },
+            }],
+        }],
+        ..Diff::default()
+    };
+
+    let plan = build_plan(&diff);
+    assert!(plan.findings.is_empty());
+    assert_eq!(plan.actions.len(), 1);
+    match &plan.actions[0] {
+        PlanAction::ApplyLineEditsUnderContext {
+            context_path,
+            line_edits,
+        } => {
+            assert_eq!(context_path.0, vec![0]);
+            let edits = line_edits
+                .iter()
+                .map(|edit| (edit.kind.clone(), edit.text.as_str()))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                edits,
+                [
+                    (PlanLineEditKind::Delete, "  description old-a"),
+                    (PlanLineEditKind::Delete, "  description old-b"),
+                    (PlanLineEditKind::Insert, "  description merged"),
+                ]
+            );
+        }
+        other => panic!("expected line edits under [0], got {other:?}"),
+    }
+}
+
+#[test]
+fn build_plan_mixed_edit_types_group_under_same_context() {
+    let mk_anchor = |idx: usize| EditAnchor {
+        path: Path(vec![0, idx]),
+        span: Span {
+            line: idx + 1,
+            start_byte: idx * 20,
+            end_byte: idx * 20 + 15,
+        },
+    };
+    let mk_line = |key: u64, idx: usize, text: &str| DiffLine {
+        content_key: key,
+        occurrence_key: key,
+        text: text.to_string(),
+        path: Path(vec![0, idx]),
+        span: Span {
+            line: idx + 1,
+            start_byte: idx * 20,
+            end_byte: idx * 20 + text.len(),
+        },
+    };
+
+    let diff = Diff {
+        edits: vec![
+            Edit::Delete {
+                at_key: Some(1),
+                left_anchor: Some(mk_anchor(1)),
+                right_anchor: None,
+                lines: vec![mk_line(1, 1, "  no shutdown")],
+            },
+            Edit::Insert {
+                at_key: Some(2),
+                left_anchor: None,
+                right_anchor: Some(mk_anchor(2)),
+                context_path: Some(Path(vec![0])),
+                lines: vec![mk_line(2, 2, "  shutdown")],
+            },
+            Edit::Replace {
+                old_at_key: Some(3),
+                new_at_key: Some(4),
+                left_anchor: Some(mk_anchor(3)),
+                right_anchor: None,
+                old_lines: vec![mk_line(3, 3, "  mtu 9000")],
+                new_lines: vec![mk_line(4, 3, "  mtu 9216")],
+            },
+        ],
+        ..Diff::default()
+    };
+
+    let plan = build_plan(&diff);
+    assert_eq!(plan.actions.len(), 1);
+    match &plan.actions[0] {
+        PlanAction::ApplyLineEditsUnderContext {
+            context_path,
+            line_edits,
+        } => {
+            assert_eq!(context_path.0, vec![0]);
+            let edits = line_edits
+                .iter()
+                .map(|edit| (edit.kind.clone(), edit.text.as_str()))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                edits,
+                [
+                    (PlanLineEditKind::Delete, "  no shutdown"),
+                    (PlanLineEditKind::Replace, "  mtu 9216"),
+                    (PlanLineEditKind::Insert, "  shutdown"),
+                ]
+            );
+        }
+        _ => panic!("expected single grouped line-edit action"),
+    }
+}

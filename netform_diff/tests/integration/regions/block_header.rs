@@ -6,27 +6,9 @@
 //! family) key on their instance id.  every case below differs only in the
 //! header line.
 
-use netform_diff::{Diff, DiffOptions, Edit, diff_documents};
+use netform_diff::{DiffOptions, diff_documents};
 
-fn edit_texts(diff: &Diff) -> Vec<String> {
-    let mut out = Vec::new();
-    for edit in &diff.edits {
-        match edit {
-            Edit::Insert { lines, .. } | Edit::Delete { lines, .. } => {
-                out.extend(lines.iter().map(|line| line.text.clone()));
-            }
-            Edit::Replace {
-                old_lines,
-                new_lines,
-                ..
-            } => {
-                out.extend(old_lines.iter().map(|line| line.text.clone()));
-                out.extend(new_lines.iter().map(|line| line.text.clone()));
-            }
-        }
-    }
-    out
-}
+use crate::support::edit_texts;
 
 /// (case, dialect parser, header before, header after, unchanged body,
 /// headers collide on one key)

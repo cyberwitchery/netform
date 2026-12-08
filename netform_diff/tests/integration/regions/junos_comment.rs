@@ -2,55 +2,13 @@
 //! `--ignore-comments` drops all of it (see `junos_comment_region`).
 
 use netform_dialects::junos::parse;
-use netform_diff::{Diff, DiffOptions, Edit, NormalizationStep, diff_documents};
+use netform_diff::{Diff, DiffOptions, diff_documents};
 use netform_ir::Path;
+
+use crate::support::{edit_paths, edit_texts, ignore_comments};
 
 fn diff(a: &str, b: &str, options: DiffOptions) -> Diff {
     diff_documents(&parse(a), &parse(b), options).unwrap()
-}
-
-fn ignore_comments() -> DiffOptions {
-    DiffOptions::new(vec![NormalizationStep::IgnoreComments])
-}
-
-fn edit_texts(diff: &Diff) -> Vec<String> {
-    let mut out = Vec::new();
-    for edit in &diff.edits {
-        match edit {
-            Edit::Insert { lines, .. } | Edit::Delete { lines, .. } => {
-                out.extend(lines.iter().map(|line| line.text.clone()));
-            }
-            Edit::Replace {
-                old_lines,
-                new_lines,
-                ..
-            } => {
-                out.extend(old_lines.iter().map(|line| line.text.clone()));
-                out.extend(new_lines.iter().map(|line| line.text.clone()));
-            }
-        }
-    }
-    out
-}
-
-fn edit_paths(diff: &Diff) -> Vec<Path> {
-    let mut out = Vec::new();
-    for edit in &diff.edits {
-        match edit {
-            Edit::Insert { lines, .. } | Edit::Delete { lines, .. } => {
-                out.extend(lines.iter().map(|line| line.path.clone()));
-            }
-            Edit::Replace {
-                old_lines,
-                new_lines,
-                ..
-            } => {
-                out.extend(old_lines.iter().map(|line| line.path.clone()));
-                out.extend(new_lines.iter().map(|line| line.path.clone()));
-            }
-        }
-    }
-    out
 }
 
 const BEFORE: &str = "\

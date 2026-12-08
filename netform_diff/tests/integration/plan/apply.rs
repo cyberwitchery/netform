@@ -8,6 +8,8 @@ use netform_diff::{
 use netform_ir::{Document, parse_generic};
 use proptest::prelude::*;
 
+use crate::support::generic;
+
 type Parse = fn(&str) -> Document;
 
 #[derive(Debug, Clone)]
@@ -847,10 +849,6 @@ struct Fixture {
     actual: String,
     normalization_steps: Vec<NormalizationStep>,
     order_policy: OrderPolicyConfig,
-}
-
-fn generic() -> String {
-    netform_dialects::GENERIC.name.to_string()
 }
 
 #[test]

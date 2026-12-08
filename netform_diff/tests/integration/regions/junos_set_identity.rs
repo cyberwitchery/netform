@@ -4,16 +4,11 @@
 
 use netform_dialects::junos::parse;
 use netform_diff::{
-    Diff, DiffOptions, Edit, OrderPolicy, OrderPolicyConfig, PlanAction, PlanLineEdit,
-    PlanLineEditKind, build_plan, diff_documents, finding_code,
+    Diff, DiffOptions, Edit, PlanAction, PlanLineEdit, PlanLineEditKind, build_plan,
+    diff_documents, finding_code,
 };
 
-fn keyed_stable() -> DiffOptions {
-    DiffOptions::default().with_order_policy(OrderPolicyConfig {
-        default: OrderPolicy::KeyedStable,
-        overrides: Vec::new(),
-    })
-}
+use crate::support::keyed_stable;
 
 fn diff(before: &str, after: &str) -> Diff {
     diff_documents(&parse(before), &parse(after), keyed_stable())

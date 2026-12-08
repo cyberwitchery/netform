@@ -6,6 +6,8 @@ use netform_diff::{
 };
 use serde_json::Value;
 
+use crate::support::generic;
+
 #[derive(serde::Deserialize)]
 struct Fixture {
     name: String,
@@ -23,10 +25,6 @@ struct Expected {
     has_changes: bool,
     edits: Value,
     finding_codes: Vec<String>,
-}
-
-fn generic() -> String {
-    netform_dialects::GENERIC.name.to_string()
 }
 
 fn fixtures() -> Vec<Fixture> {

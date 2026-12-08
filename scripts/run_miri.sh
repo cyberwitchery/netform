@@ -42,17 +42,14 @@ if [[ "${1:-}" == "--full" ]]; then
   # so we intentionally exclude subprocess-based cli_smoke integration tests.
   cargo +"${TOOLCHAIN}" miri test -p netform_ir --all-targets
   cargo +"${TOOLCHAIN}" miri test -p netform_dialects --all-targets
-  cargo +"${TOOLCHAIN}" miri test -p netform_diff --lib --bins
-  cargo +"${TOOLCHAIN}" miri test -p netform_diff --test contract_shape
-  cargo +"${TOOLCHAIN}" miri test -p netform_diff --test determinism_corpus
-  cargo +"${TOOLCHAIN}" miri test -p netform_diff --test plan_output
-  PROPTEST_CASES="${MIRI_PROPTEST_CASES}" cargo +"${TOOLCHAIN}" miri test -p netform_diff --test properties
-  cargo +"${TOOLCHAIN}" miri test -p netform_diff --test report_output
+  PROPTEST_CASES="${MIRI_PROPTEST_CASES}" cargo +"${TOOLCHAIN}" miri test -p netform_diff --all-targets
   exit 0
 fi
 
 echo "Running Miri-safe subset..."
 # keep this subset isolation-safe: no subprocess spawning, no testdata directory scans.
 cargo +"${TOOLCHAIN}" miri test -p netform_diff --lib
+cargo +"${TOOLCHAIN}" miri test -p netform_diff --test integration -- \
+  documents:: findings:: nesting_limit:: normalization:: ordering:: plan::output::build_plan_
 cargo +"${TOOLCHAIN}" miri test -p netform_ir --test round_trip --test parser_structure
 cargo +"${TOOLCHAIN}" miri test -p netform_dialects --all-targets

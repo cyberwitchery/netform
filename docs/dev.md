@@ -70,9 +70,10 @@ is markdown. its `success` job passes only when every other job passed:
 
 - `fmt`: `cargo fmt --all --check`
 - `clippy`: `cargo clippy --workspace --all-targets --all-features -- -D warnings`
-- `test`: `cargo test --workspace --all-targets`. this includes `netform_diff/tests/fixture_replay.rs`,
-  which diffs each fixture in `fixtures/` and compares `has_changes`, the full edits and the finding
-  codes with the fixture's `expected`, see [fixtures](#fixtures)
+- `test`: `cargo test --workspace --all-targets`. this includes
+  `netform_diff/tests/integration/fixtures/replay.rs`, which diffs each fixture in `fixtures/` and
+  compares `has_changes`, the full edits and the finding codes with the fixture's `expected`, see
+  [fixtures](#fixtures)
 - `doc`: `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS=-D warnings`
 - `deny`: `cargo deny check` with `deny.toml`
 - `coverage`: `cargo llvm-cov --workspace --all-targets --summary-only --fail-under-lines 80`, which
@@ -141,7 +142,7 @@ each file in `fixtures/` is one replay case in the format `schemas/fixture.schem
   each a `context_prefix` index path and a `policy`, as `--order-policy` and `--policy-override` set them
 - `expected`: what the diff must give
 
-`fixture_replay.rs` diffs each fixture and compares the result with `expected`:
+`tests/integration/fixtures/replay.rs` diffs each fixture and compares the result with `expected`:
 
 - `has_changes` with the diff's `has_changes`
 - `edits` with the diff's edits as `config-diff --json` writes them, compared as parsed json so layout
@@ -151,10 +152,11 @@ each file in `fixtures/` is one replay case in the format `schemas/fixture.schem
 - `finding_codes` with the codes of the diff's findings, in order. their levels, messages, paths and
   spans are not compared
 
-`schema_validation.rs` also checks each fixture against `schemas/fixture.schema.json`, and the diff and
-plan it gives with each order policy as the default against `diff.schema.json` and `plan.schema.json`.
+`tests/integration/schemas/validation.rs` also checks each fixture against
+`schemas/fixture.schema.json`, and the diff and plan it gives with each order policy as the default
+against `diff.schema.json` and `plan.schema.json`.
 
 there is no regeneration command. to add a fixture, write it with the `has_changes` you expect and
-`"edits": []`, run `cargo test -p netform_diff --test fixture_replay`, check the edits the failure
-prints after `<name>: edits differ, got:` and paste them into `expected.edits`. a wrong
-`finding_codes` fails next and prints the codes the diff gave as `left`.
+`"edits": []`, run `cargo test -p netform_diff --test integration -- fixtures::replay::`, check the
+edits the failure prints after `<name>: edits differ, got:` and paste them into `expected.edits`. a
+wrong `finding_codes` fails next and prints the codes the diff gave as `left`.
