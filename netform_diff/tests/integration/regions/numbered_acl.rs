@@ -3,33 +3,15 @@
 //! real IOS XE configs and exercise `diff_documents` end to end.
 
 use netform_dialects::iosxe::parse;
-use netform_diff::{Diff, DiffOptions, Edit, diff_documents};
+use netform_diff::{Diff, DiffOptions, diff_documents};
+
+use crate::support::edit_texts;
 
 fn diff(a: &str, b: &str) -> Diff {
     let left = parse(a);
     let right = parse(b);
     // DiffOptions::default() uses the Ordered policy.
     diff_documents(&left, &right, DiffOptions::default()).unwrap()
-}
-
-fn edit_texts(diff: &Diff) -> Vec<String> {
-    let mut out = Vec::new();
-    for edit in &diff.edits {
-        match edit {
-            Edit::Insert { lines, .. } | Edit::Delete { lines, .. } => {
-                out.extend(lines.iter().map(|line| line.text.clone()));
-            }
-            Edit::Replace {
-                old_lines,
-                new_lines,
-                ..
-            } => {
-                out.extend(old_lines.iter().map(|line| line.text.clone()));
-                out.extend(new_lines.iter().map(|line| line.text.clone()));
-            }
-        }
-    }
-    out
 }
 
 #[test]
