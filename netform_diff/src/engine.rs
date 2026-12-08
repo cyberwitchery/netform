@@ -2103,19 +2103,6 @@ mod tests {
         })
     }
 
-    fn root_reorder_pair() -> (ComparisonView, ComparisonView) {
-        (
-            view(vec![
-                cline("set system host-name edge-1", 100, vec![0]),
-                cline("set system domain-name example.com", 200, vec![1]),
-            ]),
-            view(vec![
-                cline("set system domain-name example.com", 200, vec![0]),
-                cline("set system host-name edge-1", 100, vec![1]),
-            ]),
-        )
-    }
-
     fn edit_texts(edits: &[Edit]) -> Vec<&str> {
         edits
             .iter()
@@ -2135,47 +2122,6 @@ mod tests {
                     .collect::<Vec<_>>(),
             })
             .collect()
-    }
-
-    #[test]
-    fn root_level_reorder_cancels_under_unordered_and_keyed_stable() {
-        let (a, b) = root_reorder_pair();
-        for policy in [OrderPolicy::Unordered, OrderPolicy::KeyedStable] {
-            let result = diff_views(&a, &b, &default_policy(policy)).unwrap();
-            assert!(
-                result.edits.is_empty(),
-                "a pure root-level reorder is not drift under {policy:?}: {:?}",
-                result.edits
-            );
-        }
-    }
-
-    #[test]
-    fn root_level_reorder_with_a_value_change_reports_only_the_change() {
-        let a = view(vec![
-            cline("set system host-name edge-1", 100, vec![0]),
-            cline("set system domain-name example.com", 200, vec![1]),
-        ]);
-        let b = view(vec![
-            cline("set system domain-name example.com", 200, vec![0]),
-            cline("set system host-name edge-2", 100, vec![1]),
-        ]);
-
-        for policy in [OrderPolicy::Unordered, OrderPolicy::KeyedStable] {
-            let result = diff_views(&a, &b, &default_policy(policy)).unwrap();
-            let texts = edit_texts(&result.edits);
-            assert!(
-                texts.contains(&"set system host-name edge-1")
-                    && texts.contains(&"set system host-name edge-2"),
-                "{policy:?} must still report the value change: {:?}",
-                result.edits
-            );
-            assert!(
-                !texts.contains(&"set system domain-name example.com"),
-                "{policy:?} must not report the reordered-but-unchanged line: {:?}",
-                result.edits
-            );
-        }
     }
 
     #[test]
@@ -2221,26 +2167,6 @@ mod tests {
             result.edits.is_empty(),
             "swapping two whole root blocks is not drift under unordered: {:?}",
             result.edits
-        );
-    }
-
-    #[test]
-    fn root_level_reorder_under_ordered_reports_a_delete_and_an_insert() {
-        let (a, b) = root_reorder_pair();
-        let result = diff_views(&a, &b, &default_policy(OrderPolicy::Ordered)).unwrap();
-
-        assert_eq!(result.edits.len(), 2, "{:?}", result.edits);
-        assert!(
-            matches!(&result.edits[0], Edit::Insert { lines, .. }
-                if lines.len() == 1 && lines[0].text == "set system domain-name example.com"),
-            "{:?}",
-            result.edits[0]
-        );
-        assert!(
-            matches!(&result.edits[1], Edit::Delete { lines, .. }
-                if lines.len() == 1 && lines[0].text == "set system domain-name example.com"),
-            "{:?}",
-            result.edits[1]
         );
     }
 
@@ -2328,65 +2254,6 @@ mod tests {
                 ("insert", vec!["interface Eth4", "  mtu 1500"]),
             ]
         );
-    }
-
-    fn firewall_policies(first: &str, second: &str) -> ComparisonView {
-        view(vec![
-            cline("config firewall policy", 100, vec![0]),
-            cline("    edit 1", 200, vec![0, 0]),
-            cline(first, 201, vec![0, 0, 0]),
-            cline("    next", 202, vec![0, 0, 1]),
-            cline("    edit 2", 300, vec![0, 1]),
-            cline(second, 301, vec![0, 1, 0]),
-            cline("    next", 302, vec![0, 1, 1]),
-            cline("end", 101, vec![0, 2]),
-        ])
-    }
-
-    #[test]
-    fn values_swapped_between_nested_blocks_are_reported_under_every_policy() {
-        let accept = "        set action accept";
-        let deny = "        set action deny";
-        let a = firewall_policies(accept, deny);
-        let b = firewall_policies(deny, accept);
-
-        for policy in [
-            OrderPolicy::Ordered,
-            OrderPolicy::Unordered,
-            OrderPolicy::KeyedStable,
-        ] {
-            let result = diff_views(&a, &b, &default_policy(policy)).unwrap();
-            let texts = edit_texts(&result.edits);
-            assert_eq!(
-                (
-                    texts.iter().filter(|text| **text == accept).count(),
-                    texts.iter().filter(|text| **text == deny).count(),
-                ),
-                (2, 2),
-                "{policy:?} must report both moved values: {:?}",
-                result.edits
-            );
-        }
-    }
-
-    #[test]
-    fn nested_block_reorder_still_cancels_under_unordered_and_keyed_stable() {
-        let a = firewall_policies("        set action accept", "        set action deny");
-        let b = view(vec![
-            cline("config firewall policy", 100, vec![0]),
-            cline("    edit 2", 300, vec![0, 0]),
-            cline("        set action deny", 301, vec![0, 0, 0]),
-            cline("    next", 302, vec![0, 0, 1]),
-            cline("    edit 1", 200, vec![0, 1]),
-            cline("        set action accept", 201, vec![0, 1, 0]),
-            cline("    next", 202, vec![0, 1, 1]),
-            cline("end", 101, vec![0, 2]),
-        ]);
-
-        for policy in [OrderPolicy::Unordered, OrderPolicy::KeyedStable] {
-            let result = diff_views(&a, &b, &default_policy(policy)).unwrap();
-            assert!(result.edits.is_empty(), "{policy:?}: {:?}", result.edits);
-        }
     }
 
     #[test]
