@@ -1,9 +1,10 @@
 //! pins the IOS XR detection guard against the dialect interface-type tables
 //! it shadows.
 //!
-//! `netform_dialects::detect` scores a four-part `rack/slot/instance/port`
-//! interface name as IOS XR unless the type is one another registered dialect
-//! spells, reading those spellings from the registry's interface-type tables.
+//! IOS XR's signals score a four-part `rack/slot/instance/port` interface
+//! name unless the type is one another registered dialect spells, and
+//! `netform_dialects::detect` reads those spellings from the other entries'
+//! interface-type tables.
 //!
 //! without this, a table the guard stops reading, or a type that starts with an
 //! IOS XR-only prefix, silently makes `--dialect auto` report that vendor's
@@ -35,7 +36,7 @@ fn no_dialect_interface_type_scores_iosxr_on_slot_shape() {
                     detect_dialect(&input),
                     iosxr,
                     "{} carries `{ty}`, and `interface {ty}{suffix}` reads as IOS XR — \
-                     netform_dialects::detect's guard no longer covers that table",
+                     the guard in IOS XR's signals no longer covers that table",
                     entry.name,
                 );
             }

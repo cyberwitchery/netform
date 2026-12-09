@@ -3,6 +3,7 @@
 use crate::IosRules;
 use crate::detect::{MODERATE_SIGNAL, NameShape, STRONG_SIGNAL, Signal, Test};
 use crate::ios_like::IosLikeDialect;
+use crate::iosxe::UNPARSED_INTERFACE_TYPES as UNPARSED_IOSXE_INTERFACE_TYPES;
 use crate::rules::{ArgGuard, KeyRule, KeyRuleAction};
 use netform_ir::{Document, ParsedLineParts, parse_with_dialect};
 
@@ -124,13 +125,35 @@ pub fn parse(input: &str) -> Document {
     parse_with_dialect(input, &DIALECT)
 }
 
+/// the interface types only IOS XR spells, in lowercase.
+const XR_ONLY_INTERFACE_TYPES: &[&str] =
+    &["bundle-ether", "bvi", "mgmteth", "pw-ether", "tunnel-ip"];
+
 /// the patterns that make configuration text read as IOS XR: Routing Policy
 /// Language and its `*-set` families, the BGP group templates, `ipv4`-scoped
 /// addressing, and the interface names only XR spells.
 pub(crate) const SIGNALS: &[Signal] = &[
     Signal {
         weight: STRONG_SIGNAL,
-        tests: &[Test::InterfaceName(NameShape::Iosxr)],
+        tests: &[Test::InterfaceName(NameShape::StartsWithAnyIgnoreCase(
+            XR_ONLY_INTERFACE_TYPES,
+        ))],
+    },
+    // a name in XR's four-part rack/slot/instance/port notation whose type no
+    // other vendor spells.  it leaves out the names the signal above scores,
+    // so no interface line counts twice.
+    Signal {
+        weight: STRONG_SIGNAL,
+        tests: &[
+            Test::InterfaceName(NameShape::FourPartSlot),
+            Test::Not(&Test::InterfaceName(NameShape::StartsWithAnyIgnoreCase(
+                XR_ONLY_INTERFACE_TYPES,
+            ))),
+            Test::Not(&Test::InterfaceName(NameShape::OtherDialectType)),
+            Test::Not(&Test::InterfaceName(NameShape::StartsWithAnyIgnoreCase(
+                UNPARSED_IOSXE_INTERFACE_TYPES,
+            ))),
+        ],
     },
     Signal {
         weight: STRONG_SIGNAL,

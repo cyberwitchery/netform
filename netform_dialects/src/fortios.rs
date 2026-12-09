@@ -17,6 +17,7 @@
 //! ```
 
 use crate::detect::{MODERATE_SIGNAL, STRONG_SIGNAL, Signal, Test, WEAK_SIGNAL};
+use crate::junos::STANZA_NAMES as JUNOS_STANZA_NAMES;
 use netform_ir::parse_parts_with_punctuation;
 use netform_ir::{
     Dialect, DialectHint, Document, LiteralTerminator, ParsedLineParts, TriviaKind,
@@ -178,7 +179,7 @@ pub(crate) const SIGNALS: &[Signal] = &[
         weight: WEAK_SIGNAL,
         tests: &[
             Test::StartsWithAny(&["set ", "unset "]),
-            Test::Not(&Test::WordIsJunosStanza(1)),
+            Test::Not(&Test::WordIsAny(1, JUNOS_STANZA_NAMES)),
         ],
     },
 ];

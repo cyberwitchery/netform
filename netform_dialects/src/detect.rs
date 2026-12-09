@@ -2,9 +2,10 @@
 //!
 //! this module is the scoring engine: the weights, the thresholds, the
 //! line-shape tests a vendor's signals are written in, and the winner/margin
-//! arithmetic.  the signals are data the caller supplies — one [`SignalTable`]
-//! per vendor — and live with the rest of that vendor's description in
-//! [`REGISTRY`]; [`crate::detect_dialect`] runs this over every entry.
+//! arithmetic.  it names no vendor: the signals and the interface types are
+//! data the caller supplies — one [`SignalTable`] per vendor — and live with
+//! the rest of that vendor's description in [`crate::REGISTRY`];
+//! [`crate::detect_dialect`] runs this over every entry.
 //!
 //! [`detect_dialect`] accumulates a per-vendor score over the scorable lines
 //! and returns the highest-scoring vendor as a [`DialectHint`].  the winner
@@ -22,7 +23,7 @@
 //!     tests: &[Test::EndsWithAny(&["{"])],
 //! }];
 //!
-//! let tables = [SignalTable { name: "junos", signals: BRACES }];
+//! let tables = [SignalTable { name: "junos", signals: BRACES, interface_types: &[] }];
 //! let junos_cfg = "interfaces {\n    ge-0/0/0 {\n        unit 0 {\n";
 //! assert_eq!(
 //!     detect_dialect(junos_cfg, &tables),
@@ -32,9 +33,7 @@
 //! assert_eq!(detect_dialect("", &tables), DialectHint::Generic);
 //! ```
 
-use crate::REGISTRY;
 use crate::ios_like::ios_like_literal_region;
-use crate::junos::STANZA_NAMES as JUNOS_STANZA_NAMES;
 use netform_ir::DialectHint;
 
 /// score for a highly distinctive, dialect-unique pattern (e.g. FortiOS
@@ -82,8 +81,8 @@ pub enum Test {
     WordContainsSlash(usize),
     /// some word is a dotted-decimal subnet or wildcard mask.
     AnyWordIsDottedMask,
-    /// the word at this index is a well-known Junos top-level stanza name.
-    WordIsJunosStanza(usize),
+    /// the word at this index is one of these.
+    WordIsAny(usize, &'static [&'static str]),
     /// the line is an `interface` line whose name has this shape.
     InterfaceName(NameShape),
     /// the line does not satisfy this test.
@@ -97,10 +96,15 @@ pub enum NameShape {
     StartsWithAny(&'static [&'static str]),
     /// the name contains a `/`, i.e. it carries slot notation.
     ContainsSlash,
-    /// the name is an IOS XE speed-prefixed Ethernet name.
-    IosxeEthernet,
-    /// the name is an IOS XR interface name.
-    Iosxr,
+    /// the name starts with one of these, whatever its case.  the prefixes
+    /// are written in lowercase.
+    StartsWithAnyIgnoreCase(&'static [&'static str]),
+    /// the name ends in four `/`-separated numeric components
+    /// (`rack/slot/instance/port`), ignoring any `.subinterface` suffix.
+    FourPartSlot,
+    /// the name starts with an interface type another vendor in the running
+    /// lists in its [`SignalTable::interface_types`], whatever its case.
+    OtherDialectType,
 }
 
 /// one pattern a vendor's configuration text carries, and what it is worth.
@@ -120,10 +124,13 @@ pub struct SignalTable {
     pub name: &'static str,
     /// every pattern that scores for this vendor.
     pub signals: &'static [Signal],
+    /// the interface types this vendor spells, in lowercase.  the other
+    /// vendors' [`NameShape::OtherDialectType`] reads them.
+    pub interface_types: &'static [&'static str],
 }
 
 impl Test {
-    fn holds(&self, line: &str, words: &[&str]) -> bool {
+    fn holds(&self, line: &str, words: &[&str], other_types: &[&str]) -> bool {
         match self {
             Test::StartsWithAny(prefixes) => prefixes.iter().any(|p| line.starts_with(p)),
             Test::IsAny(literals) => literals.contains(&line),
@@ -138,32 +145,37 @@ impl Test {
             }
             Test::WordContainsSlash(index) => words.get(*index).is_some_and(|w| w.contains('/')),
             Test::AnyWordIsDottedMask => words.iter().any(|w| looks_like_dotted_mask(w)),
-            Test::WordIsJunosStanza(index) => words
-                .get(*index)
-                .is_some_and(|w| JUNOS_STANZA_NAMES.contains(w)),
+            Test::WordIsAny(index, literals) => {
+                words.get(*index).is_some_and(|w| literals.contains(w))
+            }
             Test::InterfaceName(shape) => match interface_name(line) {
-                Some(name) => shape.holds(name),
+                Some(name) => shape.holds(name, other_types),
                 None => false,
             },
-            Test::Not(test) => !test.holds(line, words),
+            Test::Not(test) => !test.holds(line, words, other_types),
         }
     }
 }
 
 impl NameShape {
-    fn holds(&self, name: &str) -> bool {
+    fn holds(&self, name: &str, other_types: &[&str]) -> bool {
         match self {
             NameShape::StartsWithAny(prefixes) => prefixes.iter().any(|p| name.starts_with(p)),
             NameShape::ContainsSlash => name.contains('/'),
-            NameShape::IosxeEthernet => is_iosxe_ethernet_name(name),
-            NameShape::Iosxr => is_iosxr_interface_name(name),
+            NameShape::StartsWithAnyIgnoreCase(prefixes) => {
+                starts_with_any_lowercase(name, prefixes)
+            }
+            NameShape::FourPartSlot => has_four_part_slot(name),
+            NameShape::OtherDialectType => starts_with_any_lowercase(name, other_types),
         }
     }
 }
 
 impl Signal {
-    fn matches(&self, line: &str, words: &[&str]) -> bool {
-        self.tests.iter().all(|test| test.holds(line, words))
+    fn matches(&self, line: &str, words: &[&str], other_types: &[&str]) -> bool {
+        self.tests
+            .iter()
+            .all(|test| test.holds(line, words, other_types))
     }
 }
 
@@ -176,6 +188,9 @@ impl Signal {
 pub fn detect_dialect(input: &str, dialects: &[SignalTable]) -> DialectHint {
     let lines: Vec<&str> = input.lines().map(str::trim).collect();
     let mut scores = vec![0i32; dialects.len()];
+    let other_types: Vec<Vec<&str>> = (0..dialects.len())
+        .map(|own| interface_types_of_the_others(dialects, own))
+        .collect();
 
     for (&line, scorable) in lines.iter().zip(scorable_lines(&lines)) {
         if !scorable {
@@ -183,9 +198,9 @@ pub fn detect_dialect(input: &str, dialects: &[SignalTable]) -> DialectHint {
         }
 
         let words: Vec<&str> = line.split_whitespace().collect();
-        for (score, table) in scores.iter_mut().zip(dialects) {
+        for ((score, table), other_types) in scores.iter_mut().zip(dialects).zip(&other_types) {
             for signal in table.signals {
-                if signal.matches(line, &words) {
+                if signal.matches(line, &words, other_types) {
                     *score += signal.weight;
                 }
             }
@@ -261,55 +276,20 @@ fn banner_body_end(lines: &[&str], idx: usize) -> Option<usize> {
         .map(|offset| idx + 1 + offset)
 }
 
-/// returns `true` if `name` is an IOS XE speed-prefixed Ethernet interface
-/// name (e.g. `GigabitEthernet1/0/1`, `HundredGigE1/0/1`).
-fn is_iosxe_ethernet_name(name: &str) -> bool {
-    const PREFIXES: [&str; 9] = [
-        "AppGigabitEthernet",
-        "FastEthernet",
-        "FiveGigabitEthernet",
-        "FortyGigabitEthernet",
-        "GigabitEthernet",
-        "HundredGigE",
-        "TenGigabitEthernet",
-        "TwentyFiveGigE",
-        "TwoGigabitEthernet",
-    ];
-    PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+/// the interface types every table but the one at `own` lists.
+fn interface_types_of_the_others(dialects: &[SignalTable], own: usize) -> Vec<&'static str> {
+    dialects
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != own)
+        .flat_map(|(_, table)| table.interface_types.iter().copied())
+        .collect()
 }
 
-/// returns `true` if `name` is a Cisco IOS XR interface name: an XR-only
-/// family, or a name in XR's four-part rack/slot/instance/port notation whose
-/// interface type no other supported dialect spells.
-fn is_iosxr_interface_name(name: &str) -> bool {
-    const XR_ONLY_PREFIXES: [&str; 5] = ["bundle-ether", "bvi", "mgmteth", "pw-ether", "tunnel-ip"];
-
+/// returns `true` if `name`, lowercased, starts with one of `prefixes`.
+fn starts_with_any_lowercase(name: &str, prefixes: &[&str]) -> bool {
     let lower = name.to_ascii_lowercase();
-
-    if XR_ONLY_PREFIXES
-        .iter()
-        .any(|prefix| lower.starts_with(prefix))
-    {
-        return true;
-    }
-
-    has_four_part_slot(name) && !is_other_dialect_interface_name(&lower)
-}
-
-/// IOS XE spellings no interface-type table parses yet, which must not score IOS XR either.
-const UNPARSED_OTHER_DIALECT_PREFIXES: &[&str] =
-    &["fourhundredgig", "hundredgigabitethernet", "twohundredgig"];
-
-/// returns `true` if `lower` — an already-lowercased interface name — starts
-/// with an interface type another registered dialect spells.
-fn is_other_dialect_interface_name(lower: &str) -> bool {
-    REGISTRY
-        .iter()
-        .filter(|entry| entry.name != "iosxr")
-        .filter_map(|entry| entry.rules)
-        .flat_map(|rules| rules.interface_types)
-        .chain(UNPARSED_OTHER_DIALECT_PREFIXES)
-        .any(|prefix| lower.starts_with(prefix))
+    prefixes.iter().any(|prefix| lower.starts_with(prefix))
 }
 
 /// returns `true` if `name` ends in four `/`-separated numeric components,
@@ -363,10 +343,73 @@ mod tests {
         let tables = [SignalTable {
             name: "nxos",
             signals: SIGNALS,
+            interface_types: &[],
         }];
         assert_eq!(
             detect_dialect("feature bgp\n", &tables),
             DialectHint::Named("nxos".into()),
+        );
+    }
+
+    #[test]
+    fn a_word_test_reads_the_word_at_its_index() {
+        let test = Test::WordIsAny(1, &["interfaces", "protocols"]);
+        assert!(test.holds("set interfaces", &["set", "interfaces"], &[]));
+        assert!(!test.holds("set hostname", &["set", "hostname"], &[]));
+        assert!(!test.holds("interfaces", &["interfaces"], &[]));
+    }
+
+    #[test]
+    fn a_name_prefix_ignores_case_only_when_asked_to() {
+        let exact = NameShape::StartsWithAny(&["Bundle-Ether"]);
+        let any_case = NameShape::StartsWithAnyIgnoreCase(&["bundle-ether"]);
+        assert!(exact.holds("Bundle-Ether1", &[]));
+        assert!(!exact.holds("bundle-ether1", &[]));
+        assert!(any_case.holds("Bundle-Ether1", &[]));
+        assert!(any_case.holds("BUNDLE-ETHER1", &[]));
+        assert!(!any_case.holds("Ethernet1", &[]));
+    }
+
+    #[test]
+    fn a_four_part_slot_is_four_numbers_before_any_subinterface() {
+        let shape = NameShape::FourPartSlot;
+        assert!(shape.holds("TenGigE0/0/0/1", &[]));
+        assert!(shape.holds("TenGigE0/0/0/1.100", &[]));
+        assert!(!shape.holds("TenGigE0/0/1", &[]));
+        assert!(!shape.holds("TenGigE0/0/0/0/1", &[]));
+        assert!(!shape.holds("TenGigE0/RP0/CPU0/1", &[]));
+        assert!(!shape.holds("TenGigE/0/0/1", &[]));
+    }
+
+    #[test]
+    fn a_table_sees_the_other_tables_interface_types_and_not_its_own() {
+        const FOREIGN: &[Signal] = &[Signal {
+            weight: STRONG_SIGNAL,
+            tests: &[Test::InterfaceName(NameShape::OtherDialectType)],
+        }];
+        let tables = [
+            SignalTable {
+                name: "left",
+                signals: FOREIGN,
+                interface_types: &["ethernet"],
+            },
+            SignalTable {
+                name: "right",
+                signals: FOREIGN,
+                interface_types: &["serial"],
+            },
+        ];
+        assert_eq!(
+            detect_dialect("interface Ethernet1\n", &tables),
+            DialectHint::Named("right".into()),
+        );
+        assert_eq!(
+            detect_dialect("interface SERIAL1\n", &tables),
+            DialectHint::Named("left".into()),
+        );
+        assert_eq!(
+            detect_dialect("interface Loopback0\n", &tables),
+            DialectHint::Generic,
         );
     }
 

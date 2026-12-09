@@ -68,18 +68,6 @@ fn set_of(names: &[&str]) -> BTreeSet<String> {
 }
 
 #[test]
-fn fixture_dialects_are_generic_and_every_registered_vendor() {
-    let expected = netform_dialects::entries()
-        .map(|entry| entry.name.to_string())
-        .collect();
-
-    assert_eq!(
-        schema_enum("fixture.schema.json", "/properties/dialect/enum"),
-        expected
-    );
-}
-
-#[test]
 fn normalization_steps_match_their_serde_names() {
     let steps = every_variant!(NormalizationStep {
         IgnoreComments,

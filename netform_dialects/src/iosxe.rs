@@ -84,13 +84,34 @@ pub fn parse(input: &str) -> Document {
     parse_with_dialect(input, &DIALECT)
 }
 
+/// the speed-prefixed Ethernet names IOS XE writes (`GigabitEthernet1/0/1`,
+/// `HundredGigE1/0/1`), as it capitalizes them.
+const ETHERNET_NAMES: &[&str] = &[
+    "AppGigabitEthernet",
+    "FastEthernet",
+    "FiveGigabitEthernet",
+    "FortyGigabitEthernet",
+    "GigabitEthernet",
+    "HundredGigE",
+    "TenGigabitEthernet",
+    "TwentyFiveGigE",
+    "TwoGigabitEthernet",
+];
+
+/// IOS XE interface types that [`RULES`] does not parse yet, in lowercase.
+/// they are still IOS XE's, so another vendor's signals must not claim them.
+pub(crate) const UNPARSED_INTERFACE_TYPES: &[&str] =
+    &["fourhundredgig", "hundredgigabitethernet", "twohundredgig"];
+
 /// the patterns that make configuration text read as IOS XE: its
 /// speed-prefixed Ethernet naming, extended ACLs, and the dotted-decimal masks
 /// it writes where the other vendors write prefix lengths.
 pub(crate) const SIGNALS: &[Signal] = &[
     Signal {
         weight: MODERATE_SIGNAL,
-        tests: &[Test::InterfaceName(NameShape::IosxeEthernet)],
+        tests: &[Test::InterfaceName(NameShape::StartsWithAny(
+            ETHERNET_NAMES,
+        ))],
     },
     Signal {
         weight: STRONG_SIGNAL,

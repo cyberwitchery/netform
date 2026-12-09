@@ -423,12 +423,12 @@ pub(crate) const SIGNALS: &[Signal] = &[
         weight: STRONG_SIGNAL,
         tests: &[
             Test::StartsWithAny(&["set ", "unset "]),
-            Test::WordIsJunosStanza(1),
+            Test::WordIsAny(1, STANZA_NAMES),
         ],
     },
     Signal {
         weight: STRONG_SIGNAL,
-        tests: &[Test::WordIsJunosStanza(0)],
+        tests: &[Test::WordIsAny(0, STANZA_NAMES)],
     },
     Signal {
         weight: MODERATE_SIGNAL,

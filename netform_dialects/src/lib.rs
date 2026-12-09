@@ -197,6 +197,7 @@ pub fn detect_dialect(input: &str) -> DialectHint {
         .map(|entry| SignalTable {
             name: entry.name,
             signals: entry.signals,
+            interface_types: entry.rules.map_or(&[], |rules| rules.interface_types),
         })
         .collect();
 
