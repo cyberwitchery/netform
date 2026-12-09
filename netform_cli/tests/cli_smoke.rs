@@ -730,17 +730,12 @@ fn config_diff_order_policy_flag_selects_each_policy() {
     ] {
         let output = run_on(
             &format!("order-policy-{policy}"),
-            &[
-                "--no-exit-code",
-                "--dialect",
-                "fortios",
-                "--order-policy",
-                policy,
-            ],
+            &["--dialect", "fortios", "--order-policy", policy],
             left,
             right,
         );
         let stdout = strip_ansi(&String::from_utf8_lossy(&output.stdout));
+        assert_eq!(output.status.code(), Some(1), "{policy}: {stdout}");
         let mut hunks = stdout
             .lines()
             .filter_map(|line| line.strip_prefix("@@ ")?.split(' ').next())
