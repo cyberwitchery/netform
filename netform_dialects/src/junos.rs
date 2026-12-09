@@ -130,6 +130,10 @@ pub fn comment_region(raw: &str) -> Option<LiteralTerminator> {
     (!after_opener.contains("*/")).then(|| LiteralTerminator::Contains("*/".to_string()))
 }
 
+/// the prefix that opens a Junos line comment.  detection keeps these lines
+/// out of scoring; the lines of a `/* … */` comment still score.
+pub(crate) const LINE_COMMENT_PREFIXES: &[&str] = &["#"];
+
 fn classify_junos_trivia(raw: &str) -> TriviaKind {
     classify_trivia_with_prefixes(raw, &["#", "/*", "* ", "*/"])
 }

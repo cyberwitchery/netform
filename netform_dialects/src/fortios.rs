@@ -107,12 +107,15 @@ pub fn literal_region(raw: &str) -> Option<LiteralTerminator> {
     ends_inside_quoted_value(raw).then_some(LiteralTerminator::UnescapedQuote)
 }
 
+/// the prefix that opens a comment line in FortiOS.
+pub(crate) const COMMENT_PREFIXES: &[&str] = &["#"];
+
 /// classify trivia for FortiOS configs.
 ///
 /// lines starting with `#` (after leading whitespace) are comments;
 /// blank/whitespace-only lines are blank; everything else is content.
 fn classify_fortios_trivia(raw: &str) -> TriviaKind {
-    classify_trivia_with_prefixes(raw, &["#"])
+    classify_trivia_with_prefixes(raw, COMMENT_PREFIXES)
 }
 
 /// strip surrounding double-quotes from a token, if present.

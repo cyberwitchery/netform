@@ -551,12 +551,16 @@ pub fn parse_interface<'a>(
     None
 }
 
+/// the prefixes that open a comment line in the IOS-like dialects.
+pub const COMMENT_PREFIXES: &[&str] = &["!", "#"];
+
 /// classify trivia for IOS-like dialects (EOS, IOS XE).
 ///
-/// lines starting with `!` or `#` (after leading whitespace) are comments;
-/// blank/whitespace-only lines are blank; everything else is content.
+/// lines starting with one of [`COMMENT_PREFIXES`] (after leading whitespace)
+/// are comments; blank/whitespace-only lines are blank; everything else is
+/// content.
 pub fn classify_ios_like_trivia(raw: &str) -> TriviaKind {
-    classify_trivia_with_prefixes(raw, &["!", "#"])
+    classify_trivia_with_prefixes(raw, COMMENT_PREFIXES)
 }
 
 #[cfg(test)]

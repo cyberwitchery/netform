@@ -41,7 +41,7 @@ pub mod iosxr;
 pub mod junos;
 pub mod nxos;
 
-use detect::{Signal, SignalTable};
+use detect::{BannerOpener, Signal, SignalTable};
 use ios_like::SHARED_RULES;
 use netform_ir::{DialectHint, Document, ParsedLineParts, parse_generic};
 use rules::KeyRule;
@@ -91,6 +91,12 @@ pub struct DialectEntry {
     pub rules: Option<&'static IosRules>,
     /// the patterns [`detect_dialect`] scores this vendor on.
     pub signals: &'static [Signal],
+    /// the prefixes that open a comment line in this vendor's text, which
+    /// [`detect_dialect`] keeps out of scoring.
+    pub comment_prefixes: &'static [&'static str],
+    /// how this vendor opens a banner, whose body [`detect_dialect`] keeps out
+    /// of scoring, or `None` for a vendor without one.
+    pub banner: Option<BannerOpener>,
     /// a short configuration excerpt this vendor's detection signals should
     /// claim, and no other vendor's should.
     pub sample: &'static str,
@@ -111,6 +117,8 @@ pub const REGISTRY: &[DialectEntry] = &[
         parse: eos::parse,
         rules: Some(&eos::RULES),
         signals: eos::SIGNALS,
+        comment_prefixes: ios_like::COMMENT_PREFIXES,
+        banner: Some(ios_like::ios_like_literal_region),
         sample: eos::SAMPLE,
     },
     DialectEntry {
@@ -118,6 +126,8 @@ pub const REGISTRY: &[DialectEntry] = &[
         parse: fortios::parse,
         rules: None,
         signals: fortios::SIGNALS,
+        comment_prefixes: fortios::COMMENT_PREFIXES,
+        banner: None,
         sample: fortios::SAMPLE,
     },
     DialectEntry {
@@ -125,6 +135,8 @@ pub const REGISTRY: &[DialectEntry] = &[
         parse: iosxe::parse,
         rules: Some(&iosxe::RULES),
         signals: iosxe::SIGNALS,
+        comment_prefixes: ios_like::COMMENT_PREFIXES,
+        banner: Some(ios_like::ios_like_literal_region),
         sample: iosxe::SAMPLE,
     },
     DialectEntry {
@@ -132,6 +144,8 @@ pub const REGISTRY: &[DialectEntry] = &[
         parse: iosxr::parse,
         rules: Some(&iosxr::RULES),
         signals: iosxr::SIGNALS,
+        comment_prefixes: ios_like::COMMENT_PREFIXES,
+        banner: Some(ios_like::ios_like_literal_region),
         sample: iosxr::SAMPLE,
     },
     DialectEntry {
@@ -139,6 +153,8 @@ pub const REGISTRY: &[DialectEntry] = &[
         parse: junos::parse,
         rules: None,
         signals: junos::SIGNALS,
+        comment_prefixes: junos::LINE_COMMENT_PREFIXES,
+        banner: None,
         sample: junos::SAMPLE,
     },
     DialectEntry {
@@ -146,6 +162,8 @@ pub const REGISTRY: &[DialectEntry] = &[
         parse: nxos::parse,
         rules: Some(&nxos::RULES),
         signals: nxos::SIGNALS,
+        comment_prefixes: ios_like::COMMENT_PREFIXES,
+        banner: Some(ios_like::ios_like_literal_region),
         sample: nxos::SAMPLE,
     },
 ];
@@ -157,6 +175,8 @@ pub const GENERIC: DialectEntry = DialectEntry {
     parse: parse_generic,
     rules: None,
     signals: &[],
+    comment_prefixes: &[],
+    banner: None,
     sample: "",
 };
 
@@ -198,6 +218,8 @@ pub fn detect_dialect(input: &str) -> DialectHint {
             name: entry.name,
             signals: entry.signals,
             interface_types: entry.rules.map_or(&[], |rules| rules.interface_types),
+            comment_prefixes: entry.comment_prefixes,
+            banner: entry.banner,
         })
         .collect();
 

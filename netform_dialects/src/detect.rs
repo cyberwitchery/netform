@@ -2,10 +2,11 @@
 //!
 //! this module is the scoring engine: the weights, the thresholds, the
 //! line-shape tests a vendor's signals are written in, and the winner/margin
-//! arithmetic.  it names no vendor: the signals and the interface types are
-//! data the caller supplies — one [`SignalTable`] per vendor — and live with
-//! the rest of that vendor's description in [`crate::REGISTRY`];
-//! [`crate::detect_dialect`] runs this over every entry.
+//! arithmetic.  it names no vendor: the signals, the interface types, the
+//! comment prefixes and the banner opener are data the caller supplies — one
+//! [`SignalTable`] per vendor — and live with the rest of that vendor's
+//! description in [`crate::REGISTRY`]; [`crate::detect_dialect`] runs this over
+//! every entry.
 //!
 //! [`detect_dialect`] accumulates a per-vendor score over the scorable lines
 //! and returns the highest-scoring vendor as a [`DialectHint`].  the winner
@@ -23,7 +24,13 @@
 //!     tests: &[Test::EndsWithAny(&["{"])],
 //! }];
 //!
-//! let tables = [SignalTable { name: "junos", signals: BRACES, interface_types: &[] }];
+//! let tables = [SignalTable {
+//!     name: "junos",
+//!     signals: BRACES,
+//!     interface_types: &[],
+//!     comment_prefixes: &["#"],
+//!     banner: None,
+//! }];
 //! let junos_cfg = "interfaces {\n    ge-0/0/0 {\n        unit 0 {\n";
 //! assert_eq!(
 //!     detect_dialect(junos_cfg, &tables),
@@ -33,8 +40,7 @@
 //! assert_eq!(detect_dialect("", &tables), DialectHint::Generic);
 //! ```
 
-use crate::ios_like::ios_like_literal_region;
-use netform_ir::DialectHint;
+use netform_ir::{DialectHint, LiteralTerminator};
 
 /// score for a highly distinctive, dialect-unique pattern (e.g. FortiOS
 /// `config <section>`, NX-OS `feature <name>`, Junos top-level stanza names).
@@ -117,8 +123,11 @@ pub struct Signal {
     pub tests: &'static [Test],
 }
 
-/// the signals one vendor is scored on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// reports whether a line opens a banner, and what closes it.
+pub type BannerOpener = fn(&str) -> Option<LiteralTerminator>;
+
+/// the signals one vendor is scored on, and the lines it keeps out of scoring.
+#[derive(Debug, Clone, Copy)]
 pub struct SignalTable {
     /// the name [`DialectHint::Named`] carries when this vendor wins.
     pub name: &'static str,
@@ -127,6 +136,13 @@ pub struct SignalTable {
     /// the interface types this vendor spells, in lowercase.  the other
     /// vendors' [`NameShape::OtherDialectType`] reads them.
     pub interface_types: &'static [&'static str],
+    /// the prefixes that open a comment line in this vendor's text.  a line
+    /// any vendor in the running reads as a comment scores for none of them.
+    pub comment_prefixes: &'static [&'static str],
+    /// how this vendor opens a banner, if it has one.  a banner's body is
+    /// prose, so the lines of a banner any vendor in the running opens score
+    /// for none of them.
+    pub banner: Option<BannerOpener>,
 }
 
 impl Test {
@@ -192,7 +208,7 @@ pub fn detect_dialect(input: &str, dialects: &[SignalTable]) -> DialectHint {
         .map(|own| interface_types_of_the_others(dialects, own))
         .collect();
 
-    for (&line, scorable) in lines.iter().zip(scorable_lines(&lines)) {
+    for (&line, scorable) in lines.iter().zip(scorable_lines(&lines, dialects)) {
         if !scorable {
             continue;
         }
@@ -238,15 +254,15 @@ fn interface_name(line: &str) -> Option<&str> {
 /// marks the lines that carry configuration syntax; blank lines, comments and
 /// banner bodies are excluded.  banners are walked with a cursor, as the parser
 /// walks them, so a line inside a body never opens a banner of its own.
-fn scorable_lines(lines: &[&str]) -> Vec<bool> {
+fn scorable_lines(lines: &[&str], dialects: &[SignalTable]) -> Vec<bool> {
     let mut scorable: Vec<bool> = lines
         .iter()
-        .map(|line| !line.is_empty() && !is_comment(line))
+        .map(|line| !line.is_empty() && !is_comment(line, dialects))
         .collect();
 
     let mut idx = 0usize;
     while idx < lines.len() {
-        match banner_body_end(lines, idx) {
+        match banner_body_end(lines, idx, dialects) {
             Some(end) => {
                 scorable[idx + 1..=end].fill(false);
                 idx = end + 1;
@@ -258,17 +274,22 @@ fn scorable_lines(lines: &[&str]) -> Vec<bool> {
     scorable
 }
 
-/// returns `true` if `line` opens a comment in any supported dialect: `!` in
-/// the IOS family, `#` in Junos and FortiOS.
-fn is_comment(line: &str) -> bool {
-    line.starts_with('!') || line.starts_with('#')
+/// returns `true` if `line` opens a comment in one of `dialects`.
+fn is_comment(line: &str, dialects: &[SignalTable]) -> bool {
+    dialects
+        .iter()
+        .flat_map(|table| table.comment_prefixes)
+        .any(|prefix| line.starts_with(prefix))
 }
 
-/// returns the index of the line closing the banner opened at `idx`, so its
-/// body spans `idx + 1 ..= end`.  `None` when `idx` opens no banner or the
-/// delimiter never reappears.
-fn banner_body_end(lines: &[&str], idx: usize) -> Option<usize> {
-    let terminator = ios_like_literal_region(lines[idx])?;
+/// returns the index of the line closing the banner one of `dialects` opens
+/// at `idx`, so its body spans `idx + 1 ..= end`.  `None` when `idx` opens no
+/// banner or the delimiter never reappears.
+fn banner_body_end(lines: &[&str], idx: usize, dialects: &[SignalTable]) -> Option<usize> {
+    let terminator = dialects
+        .iter()
+        .filter_map(|table| table.banner)
+        .find_map(|opens| opens(lines[idx]))?;
 
     lines[idx + 1..]
         .iter()
@@ -317,16 +338,76 @@ fn looks_like_dotted_mask(s: &str) -> bool {
 mod tests {
     use super::*;
 
+    const KEYWORD: &[Signal] = &[Signal {
+        weight: STRONG_SIGNAL,
+        tests: &[Test::StartsWithAny(&["feature "])],
+    }];
+
+    /// a table scored on [`KEYWORD`] that keeps nothing out of scoring.
+    fn table(name: &'static str) -> SignalTable {
+        SignalTable {
+            name,
+            signals: KEYWORD,
+            interface_types: &[],
+            comment_prefixes: &[],
+            banner: None,
+        }
+    }
+
+    /// opens a banner on a `motd <delimiter>` line, closed by its delimiter.
+    fn motd(line: &str) -> Option<LiteralTerminator> {
+        line.strip_prefix("motd ")
+            .map(|delimiter| LiteralTerminator::Contains(delimiter.to_string()))
+    }
+
     #[test]
     fn scorable_lines_does_not_reopen_a_banner_inside_a_banner_body() {
-        let lines = [
-            "banner motd ^C",
-            "banner set by netops on 2026-01-01",
-            "^C",
-            "interface GigabitEthernet1/0/1",
-            " standby 1 ip 192.0.2.254",
+        let tables = [SignalTable {
+            banner: Some(motd),
+            ..table("left")
+        }];
+        let lines = ["motd ^C", "motd set by netops", "^C", "feature bgp", "x"];
+        assert_eq!(
+            scorable_lines(&lines, &tables),
+            [true, false, false, true, true],
+        );
+    }
+
+    #[test]
+    fn a_comment_in_one_table_scores_for_none() {
+        let tables = [
+            SignalTable {
+                comment_prefixes: &["%"],
+                ..table("left")
+            },
+            table("right"),
         ];
-        assert_eq!(scorable_lines(&lines), [true, false, false, true, true]);
+        let lines = ["% feature bgp", "feature bgp", "", "! feature bgp"];
+        assert_eq!(scorable_lines(&lines, &tables), [false, true, false, true],);
+    }
+
+    #[test]
+    fn a_banner_one_table_opens_scores_for_none() {
+        let tables = [
+            table("left"),
+            SignalTable {
+                banner: Some(motd),
+                ..table("right")
+            },
+        ];
+        let banner = "motd ^C\nfeature bgp\n^C\n";
+        assert_eq!(detect_dialect(banner, &tables), DialectHint::Generic);
+        assert_eq!(
+            scorable_lines(&["motd ^C", "feature bgp"], &tables),
+            [true, true],
+            "a banner that never closes hides nothing",
+        );
+    }
+
+    #[test]
+    fn without_a_banner_opener_no_line_is_hidden() {
+        let lines = ["motd ^C", "feature bgp", "^C"];
+        assert_eq!(scorable_lines(&lines, &[table("left")]), [true; 3]);
     }
 
     #[test]
@@ -336,17 +417,8 @@ mod tests {
 
     #[test]
     fn a_lone_table_needs_no_runner_up() {
-        const SIGNALS: &[Signal] = &[Signal {
-            weight: STRONG_SIGNAL,
-            tests: &[Test::StartsWithAny(&["feature "])],
-        }];
-        let tables = [SignalTable {
-            name: "nxos",
-            signals: SIGNALS,
-            interface_types: &[],
-        }];
         assert_eq!(
-            detect_dialect("feature bgp\n", &tables),
+            detect_dialect("feature bgp\n", &[table("nxos")]),
             DialectHint::Named("nxos".into()),
         );
     }
@@ -389,14 +461,14 @@ mod tests {
         }];
         let tables = [
             SignalTable {
-                name: "left",
                 signals: FOREIGN,
                 interface_types: &["ethernet"],
+                ..table("left")
             },
             SignalTable {
-                name: "right",
                 signals: FOREIGN,
                 interface_types: &["serial"],
+                ..table("right")
             },
         ];
         assert_eq!(
