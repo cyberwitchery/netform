@@ -282,27 +282,89 @@ fn same_header_siblings_with_new_lines_pair_in_document_order() {
     }
 }
 
-#[test]
-fn actions_swapped_between_fortios_policies_report_four_edits_under_unordered() {
-    let policies = |first: &str, second: &str| {
-        parse_fortios(&format!(
-            "config firewall policy\n    edit 1\n        set action {first}\n    next\n    edit 2\n        set action {second}\n    next\nend\n"
-        ))
-    };
-    let a = policies("accept", "deny");
-    let b = policies("deny", "accept");
+/// `config firewall policy` with one `edit ID` / `set action ACTION` entry per pair.
+fn firewall_policies(entries: [(&str, &str); 2]) -> netform_ir::Document {
+    let body = entries
+        .iter()
+        .map(|(id, action)| format!("    edit {id}\n        set action {action}\n    next\n"))
+        .collect::<String>();
+    parse_fortios(&format!("config firewall policy\n{body}end\n"))
+}
 
-    let diff = diff_documents(&a, &b, with_policy(OrderPolicy::Unordered, Vec::new())).unwrap();
-    assert_eq!(diff.edits.len(), 4, "{:?}", diff.edits);
-    assert_eq!(
-        edited_texts(&diff),
-        [
-            "        set action accept",
-            "        set action accept",
-            "        set action deny",
-            "        set action deny",
-        ]
-    );
+#[test]
+fn actions_swapped_between_fortios_policies_are_reported_under_every_policy() {
+    let a = firewall_policies([("1", "accept"), ("2", "deny")]);
+    let b = firewall_policies([("1", "deny"), ("2", "accept")]);
+
+    for policy in [
+        OrderPolicy::Ordered,
+        OrderPolicy::Unordered,
+        OrderPolicy::KeyedStable,
+    ] {
+        let diff = diff_documents(&a, &b, with_policy(policy, Vec::new())).unwrap();
+        assert_eq!(
+            edited_texts(&diff),
+            [
+                "        set action accept",
+                "        set action accept",
+                "        set action deny",
+                "        set action deny",
+            ],
+            "{policy:?}: {:?}",
+            diff.edits
+        );
+        if policy == OrderPolicy::Unordered {
+            assert_eq!(diff.edits.len(), 4, "{:?}", diff.edits);
+        }
+    }
+}
+
+#[test]
+fn reordered_fortios_policies_cancel_under_unordered_and_keyed_stable() {
+    let a = firewall_policies([("1", "accept"), ("2", "deny")]);
+    let b = firewall_policies([("2", "deny"), ("1", "accept")]);
+
+    for policy in [OrderPolicy::Unordered, OrderPolicy::KeyedStable] {
+        let diff = diff_documents(&a, &b, with_policy(policy, Vec::new())).unwrap();
+        assert!(diff.edits.is_empty(), "{policy:?}: {:?}", diff.edits);
+    }
+}
+
+#[test]
+fn keyed_stable_cancels_reordered_siblings_per_dialect() {
+    let customer = "route-policy CUSTOMER-IN\n  pass\nend-policy\n";
+    let transit = "prefix-set TRANSIT-PFX\n  10.0.0.0/8 le 24\nend-set\n";
+    let cases: [(&str, Parse, String, String); 3] = [
+        (
+            "junos",
+            parse_junos,
+            "interfaces {\n    ge-0/0/0 {\n        description \"uplink\";\n        mtu 9000;\n    }\n}\n".into(),
+            "interfaces {\n    ge-0/0/0 {\n        mtu 9000;\n        description \"uplink\";\n    }\n}\n".into(),
+        ),
+        (
+            "nxos",
+            netform_dialects::nxos::parse,
+            "interface Ethernet1/1\n  description uplink\n  mtu 9000\n".into(),
+            "interface Ethernet1/1\n  mtu 9000\n  description uplink\n".into(),
+        ),
+        (
+            "iosxr",
+            parse_iosxr,
+            format!("{customer}{transit}"),
+            format!("{transit}{customer}"),
+        ),
+    ];
+    for (name, parse, a, b) in &cases {
+        let diff = diff_documents(
+            &parse(a),
+            &parse(b),
+            with_policy(OrderPolicy::KeyedStable, Vec::new()),
+        )
+        .unwrap();
+        assert!(!diff.has_changes, "{name}");
+        assert!(diff.edits.is_empty(), "{name}: {:?}", diff.edits);
+        assert!(diff.findings.is_empty(), "{name}: {:?}", diff.findings);
+    }
 }
 
 const REPATCHED_A: &str = "hostname r1\ninterface Ethernet1\n description srv1\n switchport access vlan 10\ninterface Ethernet2\n";
@@ -510,13 +572,12 @@ fn top_level_value_change_is_still_reported_under_unordered() {
     }
 }
 
-/// each edit's kind and its lines' trimmed text, sorted.
-fn edit_shapes(diff: &Diff) -> Vec<(&'static str, Vec<&str>)> {
+/// each edit's kind and its lines' trimmed text, in diff order.
+fn edit_sequence(diff: &Diff) -> Vec<(&'static str, Vec<&str>)> {
     fn texts(lines: &[DiffLine]) -> Vec<&str> {
         lines.iter().map(|line| line.text.trim()).collect()
     }
-    let mut shapes = diff
-        .edits
+    diff.edits
         .iter()
         .map(|edit| match edit {
             Edit::Insert { lines, .. } => ("insert", texts(lines)),
@@ -527,9 +588,56 @@ fn edit_shapes(diff: &Diff) -> Vec<(&'static str, Vec<&str>)> {
                 ..
             } => ("replace", [texts(old_lines), texts(new_lines)].concat()),
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+/// [`edit_sequence`], sorted.
+fn edit_shapes(diff: &Diff) -> Vec<(&'static str, Vec<&str>)> {
+    let mut shapes = edit_sequence(diff);
     shapes.sort_unstable();
     shapes
+}
+
+const HOST: &str = "set system host-name edge-1";
+const DOMAIN: &str = "set system domain-name example.com";
+
+#[test]
+fn a_root_level_reorder_is_drift_only_under_ordered() {
+    let a = parse_junos(&format!("{HOST}\n{DOMAIN}\n"));
+    let b = parse_junos(&format!("{DOMAIN}\n{HOST}\n"));
+
+    let ordered = diff_documents(&a, &b, with_policy(OrderPolicy::Ordered, Vec::new())).unwrap();
+    assert_eq!(
+        edit_sequence(&ordered),
+        [("insert", vec![DOMAIN]), ("delete", vec![DOMAIN])]
+    );
+    for policy in [OrderPolicy::Unordered, OrderPolicy::KeyedStable] {
+        let diff = diff_documents(&a, &b, with_policy(policy, Vec::new())).unwrap();
+        assert!(!diff.has_changes, "{policy:?}");
+        assert!(diff.edits.is_empty(), "{policy:?}: {:?}", diff.edits);
+        assert!(diff.findings.is_empty(), "{policy:?}: {:?}", diff.findings);
+    }
+}
+
+#[test]
+fn a_root_level_reorder_with_a_value_change_reports_only_the_change() {
+    let changed = "set system host-name edge-2";
+    let a = parse_junos(&format!("{HOST}\n{DOMAIN}\n"));
+    let b = parse_junos(&format!("{DOMAIN}\n{changed}\n"));
+
+    for (policy, expected) in [
+        (
+            OrderPolicy::Unordered,
+            vec![("delete", vec![HOST]), ("insert", vec![changed])],
+        ),
+        (
+            OrderPolicy::KeyedStable,
+            vec![("replace", vec![HOST, changed])],
+        ),
+    ] {
+        let diff = diff_documents(&a, &b, with_policy(policy, Vec::new())).unwrap();
+        assert_eq!(edit_shapes(&diff), expected, "{policy:?}");
+    }
 }
 
 #[test]

@@ -19,6 +19,7 @@ pub fn generic() -> String {
     netform_dialects::GENERIC.name.to_string()
 }
 
+/// `leaves` under `depth` nested blocks.
 pub fn nested(depth: usize, leaves: &[&str]) -> String {
     let headers = (0..depth).map(|level| format!("{}level{level}\n", " ".repeat(level)));
     let leaves = leaves

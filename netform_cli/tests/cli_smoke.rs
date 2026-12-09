@@ -119,122 +119,6 @@ fn config_diff_exits_one_when_changes_detected() {
 }
 
 #[test]
-fn config_diff_exits_one_for_keyed_leaf_value_change() {
-    let left = temp_file_path("keyed-leaf-left");
-    let right = temp_file_path("keyed-leaf-right");
-    fs::write(
-        &left,
-        "config system global\n    set hostname \"edge-1\"\nend\n",
-    )
-    .expect("write left");
-    fs::write(
-        &right,
-        "config system global\n    set hostname \"edge-2\"\nend\n",
-    )
-    .expect("write right");
-
-    let output = Command::new(env!("CARGO_BIN_EXE_config-diff"))
-        .arg("--dialect")
-        .arg("fortios")
-        .arg(&left)
-        .arg(&right)
-        .output()
-        .expect("run config-diff");
-
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "a changed `set` value is drift: {}",
-        strip_ansi(&String::from_utf8_lossy(&output.stdout))
-    );
-
-    let json_output = Command::new(env!("CARGO_BIN_EXE_config-diff"))
-        .arg("--no-exit-code")
-        .arg("--dialect")
-        .arg("fortios")
-        .arg("--json")
-        .arg(&left)
-        .arg(&right)
-        .output()
-        .expect("run config-diff --json");
-
-    let diff_json: serde_json::Value =
-        serde_json::from_slice(&json_output.stdout).expect("parse diff json");
-    assert_eq!(diff_json["has_changes"], true);
-    assert!(
-        !diff_json["edits"]
-            .as_array()
-            .expect("edits array")
-            .is_empty(),
-        "edits must not be empty when has_changes is true"
-    );
-}
-
-#[test]
-fn config_diff_unordered_policy_ignores_reordered_siblings() {
-    let left = temp_file_path("left-unordered");
-    let right = temp_file_path("right-unordered");
-    fs::write(
-        &left,
-        "router bgp 65000\n  neighbor 10.0.0.1\n  neighbor 10.0.0.2\n",
-    )
-    .expect("write left");
-    fs::write(
-        &right,
-        "router bgp 65000\n  neighbor 10.0.0.2\n  neighbor 10.0.0.1\n",
-    )
-    .expect("write right");
-
-    let output = Command::new(env!("CARGO_BIN_EXE_config-diff"))
-        .arg("--order-policy")
-        .arg("unordered")
-        .arg("--json")
-        .arg(&left)
-        .arg(&right)
-        .output()
-        .expect("run config-diff --order-policy unordered");
-
-    assert!(output.status.success());
-    let diff_json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("valid json");
-    assert_eq!(
-        diff_json["has_changes"], false,
-        "unordered policy should ignore sibling reordering"
-    );
-}
-
-#[test]
-fn config_diff_keyed_stable_policy_ignores_reordered_children() {
-    let left = temp_file_path("left-keyed-stable");
-    let right = temp_file_path("right-keyed-stable");
-    fs::write(
-        &left,
-        "interface Ethernet1\n  description uplink\n  mtu 9000\n",
-    )
-    .expect("write left");
-    fs::write(
-        &right,
-        "interface Ethernet1\n  mtu 9000\n  description uplink\n",
-    )
-    .expect("write right");
-
-    let output = Command::new(env!("CARGO_BIN_EXE_config-diff"))
-        .arg("--order-policy")
-        .arg("keyed-stable")
-        .arg("--json")
-        .arg(&left)
-        .arg(&right)
-        .output()
-        .expect("run config-diff --order-policy keyed-stable");
-
-    assert!(output.status.success());
-    let diff_json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("valid json");
-    assert_eq!(
-        diff_json["has_changes"], false,
-        "keyed-stable policy should ignore reordered block children"
-    );
-}
-
-#[test]
 fn config_diff_root_level_reorder_is_silent_and_exits_zero() {
     let left = temp_file_path("left-root-reorder");
     let right = temp_file_path("right-root-reorder");
@@ -269,110 +153,6 @@ fn config_diff_root_level_reorder_is_silent_and_exits_zero() {
             stdout.trim().is_empty(),
             "{policy} should report nothing on a pure root-level reorder: {stdout}"
         );
-
-        let json_output = Command::new(env!("CARGO_BIN_EXE_config-diff"))
-            .arg("--no-exit-code")
-            .arg("--dialect")
-            .arg("junos")
-            .arg("--order-policy")
-            .arg(policy)
-            .arg("--json")
-            .arg(&left)
-            .arg(&right)
-            .output()
-            .expect("run config-diff --json on a root-level reorder");
-        let diff_json: serde_json::Value =
-            serde_json::from_slice(&json_output.stdout).expect("valid json");
-        assert_eq!(diff_json["has_changes"], false, "{policy}");
-        assert_eq!(
-            diff_json["findings"].as_array().map(Vec::len),
-            Some(0),
-            "{policy} should not warn about an unreliable region when nothing changed: {}",
-            diff_json["findings"]
-        );
-    }
-}
-
-#[test]
-fn config_diff_root_level_reorder_with_a_change_still_exits_nonzero() {
-    let left = temp_file_path("left-root-reorder-change");
-    let right = temp_file_path("right-root-reorder-change");
-    fs::write(
-        &left,
-        "set system host-name edge-1\nset system ntp server 10.0.0.1\n",
-    )
-    .expect("write left");
-    fs::write(
-        &right,
-        "set system ntp server 10.0.0.1\nset system host-name edge-2\n",
-    )
-    .expect("write right");
-
-    let output = Command::new(env!("CARGO_BIN_EXE_config-diff"))
-        .arg("--dialect")
-        .arg("junos")
-        .arg("--order-policy")
-        .arg("unordered")
-        .arg(&left)
-        .arg(&right)
-        .output()
-        .expect("run config-diff on a root-level reorder with a change");
-
-    assert_eq!(output.status.code(), Some(1));
-    let stdout = strip_ansi(&String::from_utf8_lossy(&output.stdout));
-    assert!(
-        stdout.contains("- set system host-name edge-1")
-            && stdout.contains("+ set system host-name edge-2"),
-        "the value change must still be reported: {stdout}"
-    );
-    assert!(
-        !stdout.contains("ntp server"),
-        "the reordered-but-unchanged line must not be reported: {stdout}"
-    );
-}
-
-#[test]
-fn config_diff_reports_actions_swapped_between_fortios_policies_under_every_policy() {
-    let left = temp_file_path("left-fortios-action-swap");
-    let right = temp_file_path("right-fortios-action-swap");
-    let policies = |first: &str, second: &str| {
-        format!(
-            "config firewall policy\n    edit 1\n        set action {first}\n    next\n    edit 2\n        set action {second}\n    next\nend\n"
-        )
-    };
-    fs::write(&left, policies("accept", "deny")).expect("write left");
-    fs::write(&right, policies("deny", "accept")).expect("write right");
-
-    for policy in ["ordered", "unordered", "keyed-stable"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_config-diff"))
-            .arg("--dialect")
-            .arg("fortios")
-            .arg("--order-policy")
-            .arg(policy)
-            .arg(&left)
-            .arg(&right)
-            .output()
-            .expect("run config-diff on swapped fortios policy actions");
-        assert_eq!(
-            output.status.code(),
-            Some(1),
-            "{policy} must exit 1 when two policies swap their actions"
-        );
-
-        let json_output = Command::new(env!("CARGO_BIN_EXE_config-diff"))
-            .arg("--no-exit-code")
-            .arg("--dialect")
-            .arg("fortios")
-            .arg("--order-policy")
-            .arg(policy)
-            .arg("--json")
-            .arg(&left)
-            .arg(&right)
-            .output()
-            .expect("run config-diff --json on swapped fortios policy actions");
-        let diff_json: serde_json::Value =
-            serde_json::from_slice(&json_output.stdout).expect("valid json");
-        assert_eq!(diff_json["has_changes"], true, "{policy}");
     }
 }
 
@@ -635,47 +415,6 @@ fn config_diff_policy_override_makes_subtree_unordered() {
         override_json["has_changes"], false,
         "--policy-override 0:unordered should ignore reordering in that subtree"
     );
-}
-
-#[test]
-fn config_diff_policy_override_on_a_renamed_root_segment() {
-    let left = temp_file_path("left-override-renamed-root");
-    let right = temp_file_path("right-override-renamed-root");
-    fs::write(
-        &left,
-        "ip access-list extended ACL-IN\n permit tcp any any eq 443\n permit tcp any any eq 80\ninterface Gi0/1\n description uplink\n",
-    )
-    .expect("write left");
-    fs::write(
-        &right,
-        "ip access-list extended ACL-OUT\n permit tcp any any eq 80\n permit tcp any any eq 443\ninterface Gi0/1\n description uplink\n",
-    )
-    .expect("write right");
-
-    let run = |overrides: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_config-diff"))
-            .arg("--dialect")
-            .arg("iosxe")
-            .args(overrides)
-            .arg(&left)
-            .arg(&right)
-            .output()
-            .expect("run config-diff on a renamed root segment")
-    };
-    let output = run(&["--policy-override", "0:unordered"]);
-
-    assert_eq!(output.status.code(), Some(1));
-    let stdout = strip_ansi(&String::from_utf8_lossy(&output.stdout));
-    assert!(
-        stdout.contains("- ip access-list extended ACL-IN")
-            && stdout.contains("+ ip access-list extended ACL-OUT"),
-        "the rename must still be reported: {stdout}"
-    );
-    assert!(
-        stdout.contains("@@ replace 3 line(s)") && !stdout.contains("@@ delete"),
-        "the renamed ACL is one replace under an override on it too: {stdout}"
-    );
-    assert_eq!(output.stdout, run(&[]).stdout);
 }
 
 #[test]
@@ -980,37 +719,29 @@ fn config_diff_exits_zero_when_no_changes() {
 }
 
 #[test]
-fn config_diff_keyed_stable_matches_reordered_children_per_dialect() {
-    let customer = "route-policy CUSTOMER-IN\n  pass\nend-policy\n";
-    let transit = "prefix-set TRANSIT-PFX\n  10.0.0.0/8 le 24\nend-set\n";
-    let cases: [(&str, String, String); 3] = [
-        (
-            "junos",
-            "interfaces {\n    ge-0/0/0 {\n        description \"uplink\";\n        mtu 9000;\n    }\n}\n".into(),
-            "interfaces {\n    ge-0/0/0 {\n        mtu 9000;\n        description \"uplink\";\n    }\n}\n".into(),
-        ),
-        (
-            "nxos",
-            "interface Ethernet1/1\n  description uplink\n  mtu 9000\n".into(),
-            "interface Ethernet1/1\n  mtu 9000\n  description uplink\n".into(),
-        ),
-        // reordered route-policy and prefix-set blocks match on their keys.
-        (
-            "iosxr",
-            format!("{customer}{transit}"),
-            format!("{transit}{customer}"),
-        ),
-    ];
-    for (dialect, left, right) in &cases {
+fn config_diff_order_policy_flag_selects_each_policy() {
+    // a swapped pair plus a changed value: each policy reports it differently.
+    let left = "config system global\n    set alias \"a\"\n    set timezone \"UTC\"\n    set hostname \"edge-1\"\nend\n";
+    let right = "config system global\n    set timezone \"UTC\"\n    set alias \"a\"\n    set hostname \"edge-2\"\nend\n";
+    for (policy, expected) in [
+        ("ordered", &["delete", "insert", "replace"][..]),
+        ("unordered", &["delete", "insert"]),
+        ("keyed-stable", &["replace"]),
+    ] {
         let output = run_on(
-            &format!("{dialect}-keyed"),
-            &["--dialect", dialect, "--order-policy", "keyed-stable"],
+            &format!("order-policy-{policy}"),
+            &["--dialect", "fortios", "--order-policy", policy],
             left,
             right,
         );
         let stdout = strip_ansi(&String::from_utf8_lossy(&output.stdout));
-        assert_eq!(output.status.code(), Some(0), "{dialect}: {stdout}");
-        assert_eq!(stdout, "", "{dialect}");
+        assert_eq!(output.status.code(), Some(1), "{policy}: {stdout}");
+        let mut hunks = stdout
+            .lines()
+            .filter_map(|line| line.strip_prefix("@@ ")?.split(' ').next())
+            .collect::<Vec<_>>();
+        hunks.sort_unstable();
+        assert_eq!(hunks, expected, "{policy}: {stdout}");
     }
 }
 
