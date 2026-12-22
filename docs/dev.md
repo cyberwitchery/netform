@@ -66,18 +66,20 @@ open locally:
 ## ci
 
 `.github/workflows/ci.yml` runs on pushes to `main` and on pull requests, unless every changed file
-is markdown. its `success` job passes only when every other job passed:
+is markdown. its jobs come from the shared `rust-ci.yml` in
+[cyberwitchery/.github](https://github.com/cyberwitchery/.github), and `ci.yml` passes the arguments.
+its `success` job passes only when every other job passed:
 
-- `fmt`: `cargo fmt --all --check`
+- `fmt`: `cargo fmt --check --all`
 - `clippy`: `cargo clippy --workspace --all-targets --all-features -- -D warnings`
 - `test`: `cargo test --workspace --all-targets`. this includes
   `netform_diff/tests/integration/fixtures/replay.rs`, which diffs each fixture in `fixtures/` and
   compares `has_changes`, the full edits and the finding codes with the fixture's `expected`, see
   [fixtures](#fixtures)
-- `doc`: `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS=-D warnings`
+- `doc`: `cargo doc --no-deps --workspace --all-features` with `RUSTDOCFLAGS=-D warnings`
 - `deny`: `cargo deny check` with `deny.toml`
-- `coverage`: `cargo llvm-cov --workspace --all-targets --summary-only --fail-under-lines 80`, which
-  fails below 80% line coverage
+- `coverage`: `cargo llvm-cov --workspace --all-targets --fail-under-lines 80`, which fails below 80%
+  line coverage and uploads the lcov file
 - `unsafe-budget`: checks the `unsafe` counts of the workspace and its dependencies against
   `unsafe-budget.lock`
 - `sbom`: generates each crate's sbom for the head and the last `v*` tag, writes their diff to the job
