@@ -4,7 +4,7 @@ use netform_dialects::iosxr::parse as parse_iosxr;
 use netform_dialects::junos::parse as parse_junos;
 use netform_diff::{
     Diff, DiffLine, DiffOptions, Edit, OrderPolicy, OrderPolicyConfig, OrderPolicyOverride,
-    PlanAction, build_comparison_view, build_plan, diff_documents,
+    build_comparison_view, diff_documents,
 };
 use netform_ir::{Path, parse_generic};
 
@@ -378,23 +378,6 @@ fn in_vrf(config: &str) -> String {
     )
 }
 
-fn planned_line_edits(diff: &Diff) -> Vec<String> {
-    build_plan(diff)
-        .actions
-        .iter()
-        .flat_map(|action| match action {
-            PlanAction::ApplyLineEditsUnderContext {
-                context_path,
-                line_edits,
-            } => line_edits
-                .iter()
-                .map(|edit| format!("{:?} {:?} {}", context_path.0, edit.kind, edit.text))
-                .collect::<Vec<_>>(),
-            other => panic!("expected line edits, got {other:?}"),
-        })
-        .collect()
-}
-
 #[test]
 fn children_moved_to_an_empty_sibling_are_drift_under_every_policy() {
     let shapes = [
@@ -418,46 +401,6 @@ fn children_moved_to_an_empty_sibling_are_drift_under_every_policy() {
             }
         }
     }
-}
-
-#[test]
-fn moved_children_are_planned_under_the_interfaces_they_left_and_joined() {
-    let diff = diff_documents(
-        &parse_iosxe(REPATCHED_A),
-        &parse_iosxe(REPATCHED_B),
-        with_policy(OrderPolicy::Unordered, Vec::new()),
-    )
-    .unwrap();
-
-    assert_eq!(
-        planned_line_edits(&diff),
-        [
-            "[1] Delete  description srv1",
-            "[1] Delete  switchport access vlan 10",
-            "[2] Insert  description srv1",
-            "[2] Insert  switchport access vlan 10",
-        ]
-    );
-}
-
-#[test]
-fn a_renamed_interface_is_planned_whole_under_unordered() {
-    let diff = diff_documents(
-        &parse_iosxe("hostname r1\ninterface Ethernet1\n shutdown\n"),
-        &parse_iosxe("hostname r1\ninterface Ethernet10\n shutdown\n"),
-        with_policy(OrderPolicy::Unordered, Vec::new()),
-    )
-    .unwrap();
-
-    assert_eq!(
-        planned_line_edits(&diff),
-        [
-            "[] Delete interface Ethernet1",
-            "[] Delete  shutdown",
-            "[] Insert interface Ethernet10",
-            "[] Insert  shutdown",
-        ]
-    );
 }
 
 #[test]

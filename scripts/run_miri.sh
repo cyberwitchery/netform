@@ -50,6 +50,6 @@ echo "Running Miri-safe subset..."
 # keep this subset isolation-safe: no subprocess spawning, no testdata directory scans.
 cargo +"${TOOLCHAIN}" miri test -p netform_diff --lib
 cargo +"${TOOLCHAIN}" miri test -p netform_diff --test integration -- \
-  documents:: findings:: nesting_limit:: normalization:: ordering:: plan::output::build_plan_
+  documents:: findings:: nesting_limit:: normalization:: ordering:: plan::output::
 cargo +"${TOOLCHAIN}" miri test -p netform_ir --test round_trip --test parser_structure
 cargo +"${TOOLCHAIN}" miri test -p netform_dialects --all-targets

@@ -1,59 +1,474 @@
+use netform_dialects::iosxe::parse as parse_iosxe;
 use netform_diff::{
-    Diff, DiffLine, DiffOptions, Edit, EditAnchor, PlanAction, PlanLineEditKind, build_plan,
-    diff_documents,
+    Diff, DiffLine, Edit, EditAnchor, FindingLevel, OrderPolicy, PlanAction, PlanLineEditKind,
+    build_plan, diff_documents, finding_code,
 };
-use netform_ir::{Path, Span, parse_generic};
+use netform_ir::{Path, Span};
 
-#[test]
-fn generates_line_edit_plan_for_single_line_replace() {
-    let a = parse_generic("interface Ethernet1\n  description old\n");
-    let b = parse_generic("interface Ethernet1\n  description new\n");
+use crate::support::with_policy;
 
-    let diff = diff_documents(&a, &b, DiffOptions::default()).unwrap();
-    let plan = build_plan(&diff);
+fn span(line: usize) -> Span {
+    Span {
+        line,
+        start_byte: 0,
+        end_byte: 10,
+    }
+}
 
-    assert_eq!(plan.version, "v1");
-    assert_eq!(plan.findings.len(), 0);
-    assert_eq!(plan.actions.len(), 1);
+fn anchor(path: Vec<usize>, line: usize) -> EditAnchor {
+    EditAnchor {
+        path: Path(path),
+        span: span(line),
+    }
+}
 
-    match &plan.actions[0] {
+fn diff_line(text: &str, path: Vec<usize>, line: usize) -> DiffLine {
+    DiffLine {
+        content_key: 0,
+        occurrence_key: 0,
+        text: text.to_string(),
+        path: Path(path),
+        span: span(line),
+    }
+}
+
+fn diff_with_edits(edits: Vec<Edit>) -> Diff {
+    Diff {
+        edits,
+        ..Default::default()
+    }
+}
+
+fn lines(specs: &[(&str, &[usize], usize)]) -> Vec<DiffLine> {
+    specs
+        .iter()
+        .map(|(text, path, line)| diff_line(text, path.to_vec(), *line))
+        .collect()
+}
+
+fn line_edits(action: &PlanAction) -> (&Path, Vec<(PlanLineEditKind, &str)>) {
+    match action {
         PlanAction::ApplyLineEditsUnderContext {
             context_path,
             line_edits,
-        } => {
-            assert_eq!(context_path.0, vec![0]);
-            assert_eq!(line_edits.len(), 1);
-            assert_eq!(line_edits[0].kind, PlanLineEditKind::Replace);
-            assert_eq!(line_edits[0].text, "  description new");
-        }
-        _ => panic!("expected line-edit action"),
+        } => (
+            context_path,
+            line_edits
+                .iter()
+                .map(|edit| (edit.kind.clone(), edit.text.as_str()))
+                .collect(),
+        ),
+        other => panic!("expected ApplyLineEditsUnderContext, got {other:?}"),
+    }
+}
+
+fn planned_line_edits(diff: &Diff) -> Vec<String> {
+    build_plan(diff)
+        .actions
+        .iter()
+        .flat_map(|action| match action {
+            PlanAction::ApplyLineEditsUnderContext {
+                context_path,
+                line_edits,
+            } => line_edits
+                .iter()
+                .map(|edit| format!("{:?} {:?} {}", context_path.0, edit.kind, edit.text))
+                .collect::<Vec<_>>(),
+            other => panic!("expected line edits, got {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_single_line_edit_is_planned_under_its_left_context() {
+    let cases = [
+        (
+            "replace",
+            Edit::Replace {
+                old_at_key: None,
+                new_at_key: None,
+                left_anchor: Some(anchor(vec![0, 1], 2)),
+                right_anchor: None,
+                old_lines: vec![diff_line("old", vec![0, 1], 2)],
+                new_lines: vec![diff_line("new", vec![0, 1], 2)],
+            },
+            Path(vec![0]),
+            (PlanLineEditKind::Replace, "new"),
+        ),
+        (
+            // the context ([0, 4]) differs from the right parent
+            // ([0, 1]), so placing inserts by their right-hand path fails.
+            "insert",
+            Edit::Insert {
+                at_key: None,
+                left_anchor: None,
+                right_anchor: Some(anchor(vec![0, 1, 2], 5)),
+                context_path: Some(Path(vec![0, 4])),
+                lines: vec![diff_line("inserted line", vec![0, 1, 2], 5)],
+            },
+            Path(vec![0, 4]),
+            (PlanLineEditKind::Insert, "inserted line"),
+        ),
+        (
+            "delete",
+            Edit::Delete {
+                at_key: None,
+                left_anchor: Some(anchor(vec![0, 3], 10)),
+                right_anchor: None,
+                lines: vec![diff_line("deleted line", vec![0, 3], 10)],
+            },
+            Path(vec![0]),
+            (PlanLineEditKind::Delete, "deleted line"),
+        ),
+    ];
+    for (name, edit, context, expected) in cases {
+        let plan = build_plan(&diff_with_edits(vec![edit]));
+
+        assert_eq!(plan.version, "v1", "{name}");
+        assert!(plan.findings.is_empty(), "{name}");
+        assert_eq!(plan.actions.len(), 1, "{name}");
+        assert_eq!(
+            line_edits(&plan.actions[0]),
+            (&context, vec![expected]),
+            "{name}"
+        );
     }
 }
 
 #[test]
-fn generates_replace_block_plan_for_multi_line_replace() {
-    let a = parse_generic("interface Ethernet1\n  description old\n  mtu 9000\n");
-    let b = parse_generic("router bgp 65000\n  neighbor 10.0.0.1 remote-as 65001\n");
+fn a_multi_line_replace_becomes_a_replace_block_at_its_left_anchor() {
+    let cases = [
+        (
+            "two lines for two",
+            vec![0, 1],
+            2,
+            lines(&[("old1", &[0, 1], 2), ("old2", &[0, 1], 3)]),
+            lines(&[("new1", &[0, 1], 2), ("new2", &[0, 1], 3)]),
+            vec!["new1", "new2"],
+        ),
+        (
+            "one line for two",
+            vec![0, 1],
+            2,
+            lines(&[("old", &[0, 1], 2)]),
+            lines(&[("new1", &[0, 1], 2), ("new2", &[0, 1], 3)]),
+            vec!["new1", "new2"],
+        ),
+        (
+            // the target is the anchor itself, not its parent
+            "two lines for one",
+            vec![0, 1, 2],
+            5,
+            lines(&[("a", &[0, 1, 2], 5), ("b", &[0, 1, 2], 6)]),
+            lines(&[("c", &[0, 1, 2], 5)]),
+            vec!["c"],
+        ),
+        (
+            "a header and its child",
+            vec![1],
+            4,
+            lines(&[
+                ("router bgp 65000", &[1], 4),
+                ("  neighbor 10.0.0.1 remote-as 65001", &[1, 0], 5),
+            ]),
+            lines(&[
+                ("router bgp 65100", &[1], 4),
+                ("  neighbor 10.0.0.2 remote-as 65002", &[1, 0], 5),
+            ]),
+            vec!["router bgp 65100", "  neighbor 10.0.0.2 remote-as 65002"],
+        ),
+        (
+            "one line for itself and a new sibling",
+            vec![0, 1],
+            2,
+            lines(&[("  description old", &[0, 1], 2)]),
+            lines(&[
+                ("  description new-a", &[0, 1], 2),
+                ("  description new-b", &[0, 2], 3),
+            ]),
+            vec!["  description new-a", "  description new-b"],
+        ),
+    ];
+    for (name, path, line, old_lines, new_lines, intended) in cases {
+        let diff = diff_with_edits(vec![Edit::Replace {
+            old_at_key: None,
+            new_at_key: None,
+            left_anchor: Some(anchor(path.clone(), line)),
+            right_anchor: None,
+            old_lines,
+            new_lines,
+        }]);
 
-    let diff = diff_documents(&a, &b, DiffOptions::default()).unwrap();
+        let plan = build_plan(&diff);
+
+        assert!(plan.findings.is_empty(), "{name}");
+        assert_eq!(
+            plan.actions,
+            vec![PlanAction::ReplaceBlock {
+                target_path: Path(path),
+                target_span: span(line),
+                intended_lines: intended.iter().map(|text| text.to_string()).collect(),
+            }],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn an_edit_without_its_anchor_produces_a_missing_anchor_finding() {
+    let cases = [
+        (
+            "replace",
+            vec![Edit::Replace {
+                old_at_key: None,
+                new_at_key: None,
+                left_anchor: None,
+                right_anchor: None,
+                old_lines: vec![diff_line("old", vec![0], 1)],
+                new_lines: vec![diff_line("new", vec![0], 1)],
+            }],
+            0,
+            vec![("replace", "left")],
+        ),
+        (
+            "insert",
+            vec![Edit::Insert {
+                at_key: None,
+                left_anchor: None,
+                right_anchor: None,
+                context_path: None,
+                lines: vec![diff_line("new", vec![0], 1)],
+            }],
+            0,
+            vec![("insert", "right")],
+        ),
+        (
+            "delete",
+            vec![Edit::Delete {
+                at_key: None,
+                left_anchor: None,
+                right_anchor: None,
+                lines: vec![diff_line("gone", vec![0], 1)],
+            }],
+            0,
+            vec![("delete", "left")],
+        ),
+        (
+            // a nested insert whose context has no left-side counterpart
+            "nested insert",
+            vec![Edit::Insert {
+                at_key: None,
+                left_anchor: None,
+                right_anchor: Some(anchor(vec![0, 1, 2], 5)),
+                context_path: None,
+                lines: vec![diff_line("orphan", vec![0, 1, 2], 5)],
+            }],
+            0,
+            vec![("insert", "left")],
+        ),
+        (
+            "all three",
+            vec![
+                Edit::Replace {
+                    old_at_key: None,
+                    new_at_key: None,
+                    left_anchor: None,
+                    right_anchor: None,
+                    old_lines: vec![],
+                    new_lines: vec![],
+                },
+                Edit::Insert {
+                    at_key: None,
+                    left_anchor: None,
+                    right_anchor: None,
+                    context_path: None,
+                    lines: vec![],
+                },
+                Edit::Delete {
+                    at_key: None,
+                    left_anchor: None,
+                    right_anchor: None,
+                    lines: vec![],
+                },
+            ],
+            0,
+            vec![("replace", "left"), ("insert", "right"), ("delete", "left")],
+        ),
+        (
+            // an anchorless edit does not drop the planned ones
+            "beside an anchored edit",
+            vec![
+                Edit::Replace {
+                    old_at_key: None,
+                    new_at_key: None,
+                    left_anchor: Some(anchor(vec![0, 1], 2)),
+                    right_anchor: None,
+                    old_lines: vec![diff_line("old", vec![0, 1], 2)],
+                    new_lines: vec![diff_line("new", vec![0, 1], 2)],
+                },
+                Edit::Insert {
+                    at_key: None,
+                    left_anchor: None,
+                    right_anchor: None,
+                    context_path: None,
+                    lines: vec![diff_line("orphan", vec![0], 5)],
+                },
+            ],
+            1,
+            vec![("insert", "right")],
+        ),
+    ];
+    for (name, edits, actions, expected) in cases {
+        let plan = build_plan(&diff_with_edits(edits));
+
+        assert_eq!(plan.actions.len(), actions, "{name}");
+        assert_eq!(plan.findings.len(), expected.len(), "{name}");
+        for (finding, (kind, side)) in plan.findings.iter().zip(expected) {
+            assert_eq!(finding.code, finding_code::MISSING_ANCHOR, "{name}");
+            assert_eq!(finding.level, Some(FindingLevel::Warning), "{name}");
+            assert!(
+                finding.message.contains(&format!("{kind} edit"))
+                    && finding.message.contains(&format!("{side} anchor")),
+                "{name}: {}",
+                finding.message
+            );
+        }
+    }
+}
+
+#[test]
+fn empty_diff_produces_empty_plan() {
+    let diff = diff_with_edits(vec![]);
+
     let plan = build_plan(&diff);
 
-    assert_eq!(
-        plan.actions,
-        vec![PlanAction::ReplaceBlock {
-            target_path: Path(vec![0]),
-            target_span: Span {
-                line: 1,
-                start_byte: 0,
-                end_byte: 19,
-            },
-            intended_lines: vec![
-                "router bgp 65000".to_string(),
-                "  neighbor 10.0.0.1 remote-as 65001".to_string(),
-            ],
-        }]
-    );
+    assert_eq!(plan.version, "v1");
+    assert!(plan.actions.is_empty());
     assert!(plan.findings.is_empty());
+}
+
+#[test]
+fn lines_inside_a_new_block_follow_its_header() {
+    let diff = diff_with_edits(vec![
+        Edit::Insert {
+            at_key: None,
+            left_anchor: None,
+            right_anchor: Some(anchor(vec![0, 1, 0], 3)),
+            context_path: None,
+            lines: vec![diff_line("  network 10.0.0.0/8", vec![0, 1, 0], 3)],
+        },
+        Edit::Insert {
+            at_key: None,
+            left_anchor: None,
+            right_anchor: Some(anchor(vec![0, 1], 2)),
+            context_path: Some(Path(vec![0])),
+            lines: vec![diff_line(" address-family ipv4", vec![0, 1], 2)],
+        },
+        Edit::Insert {
+            at_key: None,
+            left_anchor: None,
+            right_anchor: Some(anchor(vec![0, 2], 4)),
+            context_path: Some(Path(vec![0])),
+            lines: vec![diff_line(" neighbor 1.1.1.1", vec![0, 2], 4)],
+        },
+    ]);
+
+    let plan = build_plan(&diff);
+
+    assert!(plan.findings.is_empty());
+    assert_eq!(plan.actions.len(), 1);
+    assert_eq!(
+        line_edits(&plan.actions[0]),
+        (
+            &Path(vec![0]),
+            vec![
+                (PlanLineEditKind::Insert, " address-family ipv4"),
+                (PlanLineEditKind::Insert, "  network 10.0.0.0/8"),
+                (PlanLineEditKind::Insert, " neighbor 1.1.1.1"),
+            ]
+        )
+    );
+}
+
+#[test]
+fn lines_inside_a_deleted_block_follow_its_header() {
+    let diff = diff_with_edits(vec![
+        Edit::Delete {
+            at_key: None,
+            left_anchor: Some(anchor(vec![1, 0], 3)),
+            right_anchor: None,
+            lines: vec![diff_line(" mtu 9000", vec![1, 0], 3)],
+        },
+        Edit::Delete {
+            at_key: None,
+            left_anchor: Some(anchor(vec![0], 1)),
+            right_anchor: None,
+            lines: vec![diff_line("hostname x", vec![0], 1)],
+        },
+        Edit::Delete {
+            at_key: None,
+            left_anchor: Some(anchor(vec![1], 2)),
+            right_anchor: None,
+            lines: vec![diff_line("interface Ethernet1", vec![1], 2)],
+        },
+    ]);
+
+    let plan = build_plan(&diff);
+
+    assert_eq!(plan.actions.len(), 1);
+    assert_eq!(
+        line_edits(&plan.actions[0]),
+        (
+            &Path(vec![]),
+            vec![
+                (PlanLineEditKind::Delete, "hostname x"),
+                (PlanLineEditKind::Delete, "interface Ethernet1"),
+                (PlanLineEditKind::Delete, " mtu 9000"),
+            ]
+        )
+    );
+}
+
+#[test]
+fn moved_children_are_planned_under_the_interfaces_they_left_and_joined() {
+    let left = "hostname r1\ninterface Ethernet1\n description srv1\n switchport access vlan 10\ninterface Ethernet2\n";
+    let right = "hostname r1\ninterface Ethernet1\ninterface Ethernet2\n description srv1\n switchport access vlan 10\n";
+    let diff = diff_documents(
+        &parse_iosxe(left),
+        &parse_iosxe(right),
+        with_policy(OrderPolicy::Unordered, Vec::new()),
+    )
+    .unwrap();
+
+    assert_eq!(
+        planned_line_edits(&diff),
+        [
+            "[1] Delete  description srv1",
+            "[1] Delete  switchport access vlan 10",
+            "[2] Insert  description srv1",
+            "[2] Insert  switchport access vlan 10",
+        ]
+    );
+}
+
+#[test]
+fn a_renamed_interface_is_planned_whole_under_unordered() {
+    let diff = diff_documents(
+        &parse_iosxe("hostname r1\ninterface Ethernet1\n shutdown\n"),
+        &parse_iosxe("hostname r1\ninterface Ethernet10\n shutdown\n"),
+        with_policy(OrderPolicy::Unordered, Vec::new()),
+    )
+    .unwrap();
+
+    assert_eq!(
+        planned_line_edits(&diff),
+        [
+            "[] Delete interface Ethernet1",
+            "[] Delete  shutdown",
+            "[] Insert interface Ethernet10",
+            "[] Insert  shutdown",
+        ]
+    );
 }
 
 #[test]

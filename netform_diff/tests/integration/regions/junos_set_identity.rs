@@ -3,10 +3,7 @@
 //! the value-change cases pin identities that are deliberately kept coarse.
 
 use netform_dialects::junos::parse;
-use netform_diff::{
-    Diff, DiffOptions, Edit, PlanAction, PlanLineEdit, PlanLineEditKind, build_plan,
-    diff_documents, finding_code,
-};
+use netform_diff::{Diff, DiffOptions, Edit, diff_documents, finding_code};
 
 use crate::support::keyed_stable;
 
@@ -408,22 +405,5 @@ set interfaces ge-0/0/0 description uplink
             .collect();
         assert_eq!(deleted, vec![vec![removed]], "{case}");
         assert_no_ambiguous_keys(&diff);
-
-        let line_edits: Vec<PlanLineEdit> = build_plan(&diff)
-            .actions
-            .into_iter()
-            .flat_map(|action| match action {
-                PlanAction::ApplyLineEditsUnderContext { line_edits, .. } => line_edits,
-                other => panic!("{case}: expected line edits, got {other:?}"),
-            })
-            .collect();
-        assert_eq!(
-            line_edits,
-            vec![PlanLineEdit {
-                kind: PlanLineEditKind::Delete,
-                text: removed.to_string(),
-            }],
-            "{case}"
-        );
     }
 }
