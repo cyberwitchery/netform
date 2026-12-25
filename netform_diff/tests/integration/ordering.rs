@@ -402,6 +402,30 @@ fn children_moved_to_an_empty_sibling_are_drift_under_every_policy() {
 }
 
 #[test]
+fn a_block_pairs_with_a_leaf_on_its_header_text_only_under_unordered() {
+    let (old, new) = ("class-map match-any VOICE", "class-map match-all VOICE");
+    let body = "match dscp ef";
+    let (a_top, a_nested) = top_level_and_nested(&[old, &format!(" {body}")]);
+    let (b_top, b_nested) = top_level_and_nested(&[new]);
+    for (a, b) in [(a_top, b_top), (a_nested, b_nested)] {
+        for (policy, expected) in [
+            (
+                OrderPolicy::Unordered,
+                vec![("delete", vec![old, body]), ("insert", vec![new])],
+            ),
+            (
+                OrderPolicy::KeyedStable,
+                vec![("replace", vec![old, body, new])],
+            ),
+        ] {
+            let options = with_policy(policy, Vec::new());
+            let diff = diff_documents(&parse_iosxe(&a), &parse_iosxe(&b), options).unwrap();
+            assert_eq!(edit_shapes(&diff), expected, "{policy:?}:\n{a}");
+        }
+    }
+}
+
+#[test]
 fn override_on_a_moved_block_follows_its_left_path() {
     let a = parse_generic("hostname r1\npolicy-map WAN\n class VOICE\n  police 8000\n  priority\n");
     let b = parse_generic("policy-map WAN\n class VOICE\n  priority\n  police 8000\nhostname r1\n");

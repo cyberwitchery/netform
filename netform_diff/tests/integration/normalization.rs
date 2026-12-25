@@ -21,13 +21,13 @@ fn ignores_comments_when_configured() {
 fn records_applied_normalization_steps() {
     let a = parse_generic("line  a\n");
     let b = parse_generic("line a\n");
-    let options = DiffOptions::new(vec![NormalizationStep::CollapseInternalWhitespace]);
+    let steps = vec![
+        NormalizationStep::TrimTrailingWhitespace,
+        NormalizationStep::CollapseInternalWhitespace,
+    ];
 
-    let diff = diff_documents(&a, &b, options).unwrap();
-    assert_eq!(
-        diff.normalization_steps,
-        vec![NormalizationStep::CollapseInternalWhitespace]
-    );
+    let diff = diff_documents(&a, &b, DiffOptions::new(steps.clone())).unwrap();
+    assert_eq!(diff.normalization_steps, steps);
 }
 
 #[test]
