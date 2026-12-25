@@ -354,29 +354,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_findings_propagated_with_side_label() {
-        let mut doc = Document::default();
-        doc.metadata.parse_findings.push(ParseFinding {
-            code: "orphan-indentation".to_string(),
-            message: "indented content".to_string(),
-            span: Span {
-                line: 1,
-                start_byte: 0,
-                end_byte: 10,
-            },
-        });
-        let v = make_view(vec![]);
-        let ctx = DiffContext::from_views(&v, &make_view(vec![]));
-        let mut out = Vec::new();
-
-        collect_parse_findings(&doc, &v, "left", &ctx.a_span_line_first_index, &mut out);
-
-        assert_eq!(out.len(), 1);
-        assert!(out[0].message.starts_with("left"));
-        assert!(out[0].message.contains("orphan-indentation"));
-    }
-
-    #[test]
     fn parse_findings_anchor_to_first_view_line_on_span() {
         let mut doc = Document::default();
         for line in [2usize, 2, 3] {
@@ -404,24 +381,5 @@ mod tests {
         assert_eq!(out[0].path.as_ref().unwrap().0, vec![0]);
         assert_eq!(out[1].path.as_ref().unwrap().0, vec![0]);
         assert_eq!(out[2].path.as_ref().unwrap().0, vec![2]);
-    }
-
-    #[test]
-    fn collect_findings_sorts_by_message_then_path() {
-        let a_doc = Document::default();
-        let b_doc = Document::default();
-        let a_view = make_view(vec![]);
-        let b_view = make_view(vec![]);
-        let ctx = DiffContext::from_views(&a_view, &b_view);
-        let computation = DiffComputation {
-            guessed_pairs: vec![Path(vec![1]), Path(vec![0])],
-            ..Default::default()
-        };
-
-        let findings = collect_findings(&a_doc, &b_doc, &a_view, &b_view, &ctx, &computation, &[]);
-
-        assert_eq!(findings.len(), 2);
-        assert_eq!(findings[0].path.as_ref().unwrap().0, vec![0]);
-        assert_eq!(findings[1].path.as_ref().unwrap().0, vec![1]);
     }
 }

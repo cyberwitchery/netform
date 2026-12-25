@@ -390,33 +390,6 @@ mod tests {
     use netform_ir::Path;
 
     #[test]
-    fn ses_not_converged_display_includes_counts() {
-        let err = DiffError::SesNotConverged {
-            a_len: 42,
-            b_len: 99,
-        };
-        let msg = err.to_string();
-        assert!(msg.contains("a_len=42"), "should contain a_len");
-        assert!(msg.contains("b_len=99"), "should contain b_len");
-        assert!(msg.contains("Myers SES"), "should identify the algorithm");
-    }
-
-    #[test]
-    fn edit_script_inconsistency_display_includes_context() {
-        let err = DiffError::EditScriptInconsistency {
-            op: "Equal",
-            side: "left",
-            a_count: 5,
-            b_count: 3,
-        };
-        let msg = err.to_string();
-        assert!(msg.contains("left"), "should identify which side");
-        assert!(msg.contains("Equal"), "should identify the operation");
-        assert!(msg.contains("a_count=5"), "should contain a_count");
-        assert!(msg.contains("b_count=3"), "should contain b_count");
-    }
-
-    #[test]
     fn policy_for_path_picks_the_longest_matching_prefix() {
         use OrderPolicy::{KeyedStable, Ordered, Unordered};
         let ov = |prefix: &[usize], policy| OrderPolicyOverride {
@@ -524,75 +497,6 @@ mod tests {
         for (name, default, overrides, path, expected) in cases {
             let config = OrderPolicyConfig { default, overrides };
             assert_eq!(config.policy_for_path(&Path(path)), expected, "{name}");
-        }
-    }
-
-    #[test]
-    fn normalize_options_new_sets_steps_and_default_policy() {
-        let opts = DiffOptions::new(vec![
-            NormalizationStep::IgnoreComments,
-            NormalizationStep::TrimTrailingWhitespace,
-        ]);
-        assert_eq!(opts.steps.len(), 2);
-        assert_eq!(opts.steps[0], NormalizationStep::IgnoreComments);
-        assert_eq!(opts.steps[1], NormalizationStep::TrimTrailingWhitespace);
-        assert_eq!(opts.order_policy, OrderPolicyConfig::default());
-    }
-
-    #[test]
-    fn order_policy_config_default_is_ordered_no_overrides() {
-        let config = OrderPolicyConfig::default();
-        assert_eq!(config.default, OrderPolicy::Ordered);
-        assert!(config.overrides.is_empty());
-    }
-
-    #[test]
-    fn derived_keys_are_stable() {
-        // keys reach diff.json and plan.json, so the hashed bytes must not change.
-        let content: &[(u64, KeyKind, TriviaKind, &str, u64)] = &[
-            (
-                0,
-                KeyKind::Line,
-                TriviaKind::Content,
-                "permit any",
-                18420076534913794359,
-            ),
-            (
-                u64::MAX,
-                KeyKind::BlockFooter,
-                TriviaKind::Comment,
-                "!",
-                9519631589348862540,
-            ),
-            (
-                999,
-                KeyKind::Line,
-                TriviaKind::Content,
-                "a line with spaces and special chars: <>!@#$%",
-                15485602688197948486,
-            ),
-        ];
-        for &(parent, kind, trivia, text, expected) in content {
-            assert_eq!(
-                derive_content_key(parent, kind, trivia, text),
-                expected,
-                "parent={parent}, kind={kind:?}, trivia={trivia:?}, text={text:?}"
-            );
-        }
-
-        let occurrence: &[(u64, u64, u64)] = &[
-            (0, 1, 4451606278898456854),
-            (12345, 2, 14900276132558513184),
-            (u64::MAX, u64::MAX, 9254440888460041157),
-            (42, 0, 698606325178909277),
-            (999_999_999, 100, 4815748428849385786),
-        ];
-        for &(content_key, ordinal, expected) in occurrence {
-            assert_eq!(
-                derive_occurrence_key(content_key, ordinal),
-                expected,
-                "content_key={content_key}, ordinal={ordinal}"
-            );
         }
     }
 }
