@@ -33,15 +33,48 @@ fn a_replacement_sharing_no_line_raises_no_unreliable_region_finding() {
 }
 
 #[test]
-fn parse_uncertainty_is_exposed_as_finding() {
-    let a = parse_generic("  orphan-line\n");
-    let b = parse_generic("  orphan-line\n");
+fn findings_are_sorted_by_message_then_path() {
+    let a = parse_generic("  orphan\nr\n r\n  1\n r\n  2\nr\n 3\n");
+    let b = parse_generic("  orphan\nr\n r\n  4\n r\n  5\nr\n 6\n");
 
     let diff = diff_documents(&a, &b, DiffOptions::default()).unwrap();
-    assert!(
-        diff.findings
-            .iter()
-            .any(|f| f.code == "unknown_unparsed_construct")
+    let findings = diff
+        .findings
+        .iter()
+        .map(|finding| {
+            let path = finding.path.as_ref().expect("path").0.as_slice();
+            let line = finding.span.as_ref().expect("span").line;
+            (finding.code.as_str(), finding.message.as_str(), path, line)
+        })
+        .collect::<Vec<_>>();
+    let guess = |path, line| {
+        let message =
+            "`r` was paired with one of several siblings that share its key; which one is a guess";
+        (
+            netform_diff::finding_code::AMBIGUOUS_KEY_MATCH,
+            message,
+            path,
+            line,
+        )
+    };
+    let orphan = |message| {
+        let code = netform_diff::finding_code::UNKNOWN_UNPARSED_CONSTRUCT;
+        (code, message, &[0][..], 1)
+    };
+    assert_eq!(
+        findings,
+        [
+            guess(&[1][..], 2),
+            guess(&[1, 0], 3),
+            guess(&[1, 1], 5),
+            guess(&[2], 7),
+            orphan(
+                "left parse uncertainty [orphan-indentation]: indented content line without an open parent block; line kept as-is"
+            ),
+            orphan(
+                "right parse uncertainty [orphan-indentation]: indented content line without an open parent block; line kept as-is"
+            ),
+        ]
     );
 }
 

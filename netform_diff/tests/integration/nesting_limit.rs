@@ -1,8 +1,8 @@
 use netform_dialects::fortios::parse as parse_fortios;
 use netform_dialects::junos::parse as parse_junos;
 use netform_diff::{
-    DiffOptions, FindingLevel, NormalizationStep, OrderPolicy, OrderPolicyOverride, build_plan,
-    diff_documents, format_markdown_report, format_unified_diff,
+    DiffOptions, FindingLevel, NormalizationStep, OrderPolicy, OrderPolicyOverride,
+    build_comparison_view, build_plan, diff_documents, format_markdown_report, format_unified_diff,
 };
 use netform_ir::{Path, parse_generic};
 
@@ -338,6 +338,16 @@ fn lines_past_the_nesting_limit_are_flagged_and_count_as_changes_when_they_diffe
             !has_changes,
             "{case}"
         );
+    }
+}
+
+#[test]
+fn a_view_ends_at_the_last_line_the_nesting_limit_allows() {
+    for (depth, last) in [(126, "leaf"), (127, "level126"), (130, "level126")] {
+        let doc = parse_generic(&nested(depth, &["leaf"]));
+        let view = build_comparison_view(&doc, &DiffOptions::default());
+        assert_eq!(view.lines.len(), 127, "{depth} levels");
+        assert_eq!(view.lines[126].normalized.trim(), last, "{depth} levels");
     }
 }
 

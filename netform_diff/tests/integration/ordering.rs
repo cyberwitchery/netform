@@ -8,7 +8,7 @@ use netform_diff::{
 };
 use netform_ir::{Path, parse_generic};
 
-use crate::support::{edits_by_text, unreliable_regions, with_policy};
+use crate::support::{edits_by_text, nested, unreliable_regions, with_policy};
 
 #[test]
 fn block_aware_diff_only_reports_changed_children() {
@@ -32,9 +32,6 @@ fn block_aware_diff_only_reports_changed_children() {
         _ => panic!("expected a replace edit"),
     }
 }
-
-// three-policy comparison tests on parsed documents; see the view-level
-// counterpart section in engine.rs.
 
 #[test]
 fn reordered_block_children_only_changed_under_ordered_policy() {
@@ -393,11 +390,12 @@ fn children_moved_to_an_empty_sibling_are_drift_under_every_policy() {
             ] {
                 let diff =
                     diff_documents(&parse(a), &parse(b), with_policy(policy, Vec::new())).unwrap();
-                assert!(diff.has_changes, "{policy:?}:\n{a}");
-                let headers_reported = edited_texts(&diff)
-                    .iter()
-                    .any(|text| text.trim() == "interface Ethernet1");
-                assert!(!headers_reported, "{policy:?}: {:?}", diff.edits);
+                let children = vec!["description srv1", "switchport access vlan 10"];
+                assert_eq!(
+                    edit_sequence(&diff),
+                    [("delete", children.clone()), ("insert", children)],
+                    "{policy:?}:\n{a}"
+                );
             }
         }
     }
@@ -503,12 +501,24 @@ fn swapped_top_level_entries_cancel_under_unordered() {
 }
 
 #[test]
-fn top_level_value_change_is_still_reported_under_unordered() {
+fn unmatched_top_level_lines_are_each_reported_under_unordered() {
+    let cases: [(&[&str], &[&str], &[&str]); 3] = [
+        (&[ROUTE_1], &[ROUTE_3], &[ROUTE_1, ROUTE_3]),
+        (&[SEQ_5], &[SEQ_5_DENY], &[SEQ_5, SEQ_5_DENY]),
+        (
+            &[SEQ_5, ROUTE_1, ROUTE_2],
+            &[ROUTE_3],
+            &[SEQ_5, ROUTE_1, ROUTE_2, ROUTE_3],
+        ),
+    ];
     for (name, parse) in IOS_LIKE {
-        for (old, new) in [(ROUTE_1, ROUTE_3), (SEQ_5, SEQ_5_DENY)] {
-            let diff = unordered_top_level_diff(parse, &[old, SEQ_10], &[SEQ_10, new]);
-            assert!(diff.has_changes, "{name}: {old} -> {new}");
-            let mut expected = vec![old, new];
+        for (old, new, unmatched) in cases {
+            let diff = unordered_top_level_diff(
+                parse,
+                &[old, &[SEQ_10]].concat(),
+                &[&[SEQ_10], new].concat(),
+            );
+            let mut expected = unmatched.to_vec();
             expected.sort_unstable();
             assert_eq!(edited_texts(&diff), expected, "{name}: {:?}", diff.edits);
         }
@@ -546,39 +556,56 @@ const DOMAIN: &str = "set system domain-name example.com";
 
 #[test]
 fn a_root_level_reorder_is_drift_only_under_ordered() {
-    let a = parse_junos(&format!("{HOST}\n{DOMAIN}\n"));
-    let b = parse_junos(&format!("{DOMAIN}\n{HOST}\n"));
+    let eth1 = "interface Eth1\n  description uplink\n  mtu 9000";
+    let eth2 = "interface Eth2\n  description peer";
+    for (first, second, moved) in [
+        (HOST, DOMAIN, vec![DOMAIN]),
+        (eth1, eth2, vec!["interface Eth2", "description peer"]),
+    ] {
+        let a = parse_junos(&format!("{first}\n{second}\n"));
+        let b = parse_junos(&format!("{second}\n{first}\n"));
 
-    let ordered = diff_documents(&a, &b, with_policy(OrderPolicy::Ordered, Vec::new())).unwrap();
-    assert_eq!(
-        edit_sequence(&ordered),
-        [("insert", vec![DOMAIN]), ("delete", vec![DOMAIN])]
-    );
-    for policy in [OrderPolicy::Unordered, OrderPolicy::KeyedStable] {
-        let diff = diff_documents(&a, &b, with_policy(policy, Vec::new())).unwrap();
-        assert!(!diff.has_changes, "{policy:?}");
-        assert!(diff.edits.is_empty(), "{policy:?}: {:?}", diff.edits);
-        assert!(diff.findings.is_empty(), "{policy:?}: {:?}", diff.findings);
+        let ordered =
+            diff_documents(&a, &b, with_policy(OrderPolicy::Ordered, Vec::new())).unwrap();
+        assert_eq!(
+            edit_sequence(&ordered),
+            [("insert", moved.clone()), ("delete", moved)]
+        );
+        for policy in [OrderPolicy::Unordered, OrderPolicy::KeyedStable] {
+            let diff = diff_documents(&a, &b, with_policy(policy, Vec::new())).unwrap();
+            assert!(!diff.has_changes, "{policy:?}");
+            assert!(diff.edits.is_empty(), "{policy:?}: {:?}", diff.edits);
+            assert!(diff.findings.is_empty(), "{policy:?}: {:?}", diff.findings);
+        }
     }
 }
 
 #[test]
-fn a_root_level_reorder_with_a_value_change_reports_only_the_change() {
+fn a_root_level_reorder_with_another_change_reports_only_that_change() {
     let changed = "set system host-name edge-2";
+    let added = "set system time-zone UTC";
     let a = parse_junos(&format!("{HOST}\n{DOMAIN}\n"));
-    let b = parse_junos(&format!("{DOMAIN}\n{changed}\n"));
+    let value_changed = parse_junos(&format!("{DOMAIN}\n{changed}\n"));
+    let line_added = parse_junos(&format!("{DOMAIN}\n{HOST}\n{added}\n"));
 
-    for (policy, expected) in [
+    for (policy, b, expected) in [
         (
             OrderPolicy::Unordered,
+            &value_changed,
             vec![("delete", vec![HOST]), ("insert", vec![changed])],
         ),
         (
             OrderPolicy::KeyedStable,
+            &value_changed,
             vec![("replace", vec![HOST, changed])],
         ),
+        (
+            OrderPolicy::Unordered,
+            &line_added,
+            vec![("insert", vec![added])],
+        ),
     ] {
-        let diff = diff_documents(&a, &b, with_policy(policy, Vec::new())).unwrap();
+        let diff = diff_documents(&a, b, with_policy(policy, Vec::new())).unwrap();
         assert_eq!(edit_shapes(&diff), expected, "{policy:?}");
     }
 }
@@ -667,6 +694,196 @@ fn ordered_override_on_a_top_level_block_holds_under_an_unordered_top_level() {
         vec![" permit tcp any any eq 443", " permit tcp any any eq 443"],
         "{:?}",
         diff.edits
+    );
+}
+
+#[test]
+fn an_override_sets_the_policy_of_the_level_it_names_at_any_depth() {
+    use OrderPolicy::{KeyedStable, Ordered, Unordered};
+    let moved = vec![
+        ("delete", vec!["police 8000"]),
+        ("insert", vec!["police 8000"]),
+    ];
+    for depth in 0..3 {
+        let a = parse_generic(&nested(depth, &["police 8000", "priority"]));
+        let b = parse_generic(&nested(depth, &["priority", "police 8000"]));
+        for (default, policy, expected) in [
+            (Ordered, Unordered, &Vec::new()),
+            (Ordered, KeyedStable, &Vec::new()),
+            (Unordered, Ordered, &moved),
+            (KeyedStable, Ordered, &moved),
+        ] {
+            let at_level = OrderPolicyOverride {
+                context_prefix: vec![0; depth],
+                policy,
+            };
+            let diff = diff_documents(&a, &b, with_policy(default, vec![at_level])).unwrap();
+            assert_eq!(
+                &edit_sequence(&diff),
+                expected,
+                "{policy:?} at depth {depth} under {default:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_override_on_an_unpaired_sibling_leaves_its_ordered_run_one_replace() {
+    let config = |name: &str, first: &str, second: &str| {
+        parse_generic(&format!(
+            "ip access-list extended {name}\n permit tcp any any eq {first}\n permit tcp any any eq {second}\ninterface Gi0/1\n description uplink\n"
+        ))
+    };
+    let (a, b) = (
+        config("ACL-IN", "443", "80"),
+        config("ACL-OUT", "80", "443"),
+    );
+    let at_acl = |policy| {
+        vec![OrderPolicyOverride {
+            context_prefix: vec![0],
+            policy,
+        }]
+    };
+    for overrides in [
+        Vec::new(),
+        at_acl(OrderPolicy::Unordered),
+        at_acl(OrderPolicy::KeyedStable),
+    ] {
+        let options = with_policy(OrderPolicy::Ordered, overrides.clone());
+        let diff = diff_documents(&a, &b, options).unwrap();
+        assert_eq!(
+            edit_sequence(&diff),
+            [(
+                "replace",
+                vec![
+                    "ip access-list extended ACL-IN",
+                    "permit tcp any any eq 443",
+                    "permit tcp any any eq 80",
+                    "ip access-list extended ACL-OUT",
+                    "permit tcp any any eq 80",
+                    "permit tcp any any eq 443",
+                ]
+            )],
+            "{overrides:?}"
+        );
+    }
+}
+
+#[test]
+fn a_run_of_unpaired_blocks_is_one_edit_under_ordered() {
+    let interfaces = [
+        "interface Eth1",
+        " description a",
+        "interface Eth2",
+        " description b",
+    ];
+    let routers = [
+        "router bgp 65000",
+        " neighbor 10.0.0.1",
+        "router ospf 1",
+        " network 10.0.0.0/24",
+    ];
+    for (kind, old, new) in [
+        ("delete", &interfaces[..], &[][..]),
+        ("insert", &[], &routers),
+        ("replace", &interfaces, &routers),
+    ] {
+        let config = |run: &[&str]| parse_generic(&[run, &["hostname r1", ""]].concat().join("\n"));
+        let diff = diff_documents(&config(old), &config(new), DiffOptions::default()).unwrap();
+        let run = [old, new].concat().into_iter().map(str::trim).collect();
+        assert_eq!(edit_sequence(&diff), [(kind, run)]);
+    }
+}
+
+#[test]
+fn a_block_whose_header_keeps_its_key_pairs_except_under_unordered() {
+    let a = firewall_policies([("\"1\"", "accept"), ("2", "deny")]);
+    let b = firewall_policies([("1", "deny"), ("2", "deny")]);
+    let paired = vec![
+        ("replace", vec!["edit \"1\"", "edit 1"]),
+        ("replace", vec!["set action accept", "set action deny"]),
+    ];
+    let whole = vec![
+        ("delete", vec!["edit \"1\"", "set action accept", "next"]),
+        ("insert", vec!["edit 1", "set action deny", "next"]),
+    ];
+    for (policy, expected) in [
+        (OrderPolicy::Ordered, &paired),
+        (OrderPolicy::KeyedStable, &paired),
+        (OrderPolicy::Unordered, &whole),
+    ] {
+        let diff = diff_documents(&a, &b, with_policy(policy, Vec::new())).unwrap();
+        assert_eq!(&edit_sequence(&diff), expected, "{policy:?}");
+    }
+}
+
+#[test]
+fn keyed_stable_pairs_a_block_on_its_key_not_its_header_text() {
+    let policy = |header: &str, first: &str, second: &str| {
+        parse_fortios(&format!(
+            "config firewall policy\n    {header}\n        {first}\n        {second}\n    next\nend\n"
+        ))
+    };
+    let (src, dst) = ("set srcintf port1", "set dstintf port2");
+    let a = policy("edit \"1\"", src, dst);
+    let b = policy("edit 1", dst, src);
+    let ordered_body = OrderPolicyOverride {
+        context_prefix: vec![0, 0],
+        policy: OrderPolicy::Ordered,
+    };
+    let options = with_policy(OrderPolicy::KeyedStable, vec![ordered_body]);
+    let diff = diff_documents(&a, &b, options).unwrap();
+    assert_eq!(
+        edit_sequence(&diff),
+        [
+            ("replace", vec!["edit \"1\"", "edit 1"]),
+            ("insert", vec![dst]),
+            ("delete", vec![dst]),
+        ]
+    );
+}
+
+#[test]
+fn a_renamed_child_block_is_reported_whole_only_under_unordered() {
+    let a = parse_generic("vrf definition X\n interface Ethernet1\n  shutdown\n");
+    let b = parse_generic("vrf definition X\n interface Ethernet10\n  shutdown\n");
+    let (old, new) = ("interface Ethernet1", "interface Ethernet10");
+    for (policy, expected) in [
+        (
+            OrderPolicy::Ordered,
+            vec![("replace", vec![old, "shutdown", new, "shutdown"])],
+        ),
+        (
+            OrderPolicy::Unordered,
+            vec![
+                ("delete", vec![old, "shutdown"]),
+                ("insert", vec![new, "shutdown"]),
+            ],
+        ),
+        (
+            OrderPolicy::KeyedStable,
+            vec![
+                ("delete", vec![old]),
+                ("delete", vec!["shutdown"]),
+                ("insert", vec![new]),
+                ("insert", vec!["shutdown"]),
+            ],
+        ),
+    ] {
+        let diff = diff_documents(&a, &b, with_policy(policy, Vec::new())).unwrap();
+        assert_eq!(edit_shapes(&diff), expected, "{policy:?}");
+    }
+}
+
+#[test]
+fn a_block_pairs_with_a_block_before_a_leaf_of_its_header() {
+    let a = parse_generic("vrf definition X\n interface Ethernet1\n  shutdown\n");
+    let b =
+        parse_generic("vrf definition X\n interface Ethernet1\n interface Ethernet1\n  shutdown\n");
+    let diff = diff_documents(&a, &b, with_policy(OrderPolicy::Unordered, Vec::new())).unwrap();
+    assert_eq!(
+        edit_sequence(&diff),
+        [("insert", vec!["interface Ethernet1"])]
     );
 }
 
@@ -837,6 +1054,7 @@ fn set_policies_pair_siblings_alike_at_the_top_level_and_inside_a_block() {
     let cases = [
         ("r\n 1\nr\nt\n", "t\nr\n 3\n"),
         ("r\n 1\nr\n 2\n", "r\n 3\nr\n 4\n"),
+        ("r\n 1\nr\n 2\n", "r\n 2\nr\n 1\n"),
         ("t\n x\nu\n", "t\nu\n y\n"),
         ("t\n t\n t\n x\n1\nx\n3\nt\n", "1\nx\n3\nt\n"),
     ];
