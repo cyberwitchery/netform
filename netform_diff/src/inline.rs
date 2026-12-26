@@ -125,6 +125,7 @@ mod tests {
     fn tokenize_splits_where_whitespace_starts_or_ends() {
         for (line, tokens) in [
             ("hostname", &["hostname"][..]),
+            ("mtu\t1500", &["mtu", "\t", "1500"]),
             (
                 "  set hostname router1  ",
                 &["  ", "set", " ", "hostname", " ", "router1", "  "],

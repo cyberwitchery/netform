@@ -33,11 +33,11 @@ fn name_keys(diff: &Diff, report: &str) -> String {
 
 #[test]
 fn a_markdown_report_shows_each_edit_up_to_the_line_limit() {
-    let left = "hostname r1\nno ip http server\nvlan 10\nmtu 1500\nvlan 20\n\
+    let left = "hostname r1\nno ip http server\nno ip finger\nvlan 10\nmtu 1500\nvlan 20\n\
         ntp server a\nntp server b\nntp server c\nvlan 30\n\
         logging host a\nlogging host b\nlogging host c\nlogging host d\nvlan 40\n\
         snmp-server host a\nsnmp-server host b\nsnmp-server host c\n";
-    let right = "  orphan\nalias a\nalias b\nalias c\nalias d\nhostname r1\nvlan 10\n\
+    let right = "  orphan\nalias a\nalias b\nalias c\nhostname r1\nvlan 10\n\
         mtu 9000\nclock source\nvlan 20\nvlan 30\n\
         logging host e\nlogging host f\nlogging host g\nvlan 40\n\
         snmp-server host d\n";
@@ -53,38 +53,39 @@ fn a_markdown_report_shows_each_edit_up_to_the_line_limit() {
 
 ## Stats
 
-- Inserts: 1 (5 lines)
-- Deletes: 2 (4 lines)
+- Inserts: 1 (4 lines)
+- Deletes: 2 (5 lines)
 - Replaces: 3 (8 -> 6 lines)
 
 ## Edits
 
-1. Insert 5 line(s) at key (orphan)
+1. Insert 4 line(s) at key (orphan)
    - `+` L1:   orphan
    - `+` L2: alias a
-   - `+` ... and 3 more
-2. Delete 1 line(s) at key (no ip http server)
+   - `+` ... and 2 more
+2. Delete 2 line(s) at key (no ip http server)
    - `-` L2: no ip http server
+   - `-` L3: no ip finger
 3. Replace 1 line(s) at key (mtu 1500) with 2 line(s) at key (mtu 9000)
-   - `-` L4: mtu **1500**
-   - `+` L8: mtu **9000**
-   - `+` L9: clock source
+   - `-` L5: mtu **1500**
+   - `+` L7: mtu **9000**
+   - `+` L8: clock source
 4. Delete 3 line(s) at key (ntp server a)
-   - `-` L6: ntp server a
-   - `-` L7: ntp server b
+   - `-` L7: ntp server a
+   - `-` L8: ntp server b
    - `-` ... and 1 more
 5. Replace 4 line(s) at key (logging host a) with 3 line(s) at key (logging host e)
-   - `-` L10: logging host **a**
-   - `-` L11: logging host **b**
+   - `-` L11: logging host **a**
+   - `-` L12: logging host **b**
    - `-` ... and 2 more
-   - `+` L12: logging host **e**
-   - `+` L13: logging host **f**
+   - `+` L11: logging host **e**
+   - `+` L12: logging host **f**
    - `+` ... and 1 more
 6. Replace 3 line(s) at key (snmp-server host a) with 1 line(s) at key (snmp-server host d)
-   - `-` L15: snmp-server host **a**
-   - `-` L16: snmp-server host b
+   - `-` L16: snmp-server host **a**
+   - `-` L17: snmp-server host b
    - `-` ... and 1 more
-   - `+` L16: snmp-server host **d**
+   - `+` L15: snmp-server host **d**
 
 ## Findings
 
