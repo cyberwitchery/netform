@@ -122,82 +122,50 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tokenize_single_word() {
-        assert_eq!(tokenize("hostname"), vec!["hostname"]);
+    fn tokenize_splits_where_whitespace_starts_or_ends() {
+        for (line, tokens) in [
+            ("hostname", &["hostname"][..]),
+            (
+                "  set hostname router1  ",
+                &["  ", "set", " ", "hostname", " ", "router1", "  "],
+            ),
+        ] {
+            assert_eq!(tokenize(line), tokens);
+        }
     }
 
     #[test]
-    fn tokenize_leading_whitespace() {
-        assert_eq!(
-            tokenize("  set hostname"),
-            vec!["  ", "set", " ", "hostname"]
-        );
-    }
-
-    #[test]
-    fn tokenize_roundtrip() {
-        let input = "  set hostname router1  ";
-        let tokens = tokenize(input);
-        let reconstructed: String = tokens.into_iter().collect();
-        assert_eq!(reconstructed, input);
-    }
-
-    #[test]
-    fn inline_diff_identical() {
-        let (old, new) = inline_diff("set hostname router1", "set hostname router1");
-        assert!(old.iter().all(|s| !s.changed));
-        assert!(new.iter().all(|s| !s.changed));
-    }
-
-    #[test]
-    fn inline_diff_single_token_change() {
-        let (old, new) = inline_diff("set hostname old", "set hostname new");
-        // "set", " ", "hostname", " " should be unchanged
-        let old_changed: Vec<&str> = old.iter().filter(|s| s.changed).map(|s| s.text).collect();
-        let new_changed: Vec<&str> = new.iter().filter(|s| s.changed).map(|s| s.text).collect();
-        assert_eq!(old_changed, vec!["old"]);
-        assert_eq!(new_changed, vec!["new"]);
-    }
-
-    #[test]
-    fn inline_diff_no_common_words() {
-        let (old, new) = inline_diff("permit any", "deny all");
-        // word tokens differ but the whitespace separator matches
-        let old_changed: Vec<&str> = old.iter().filter(|s| s.changed).map(|s| s.text).collect();
-        let new_changed: Vec<&str> = new.iter().filter(|s| s.changed).map(|s| s.text).collect();
-        assert_eq!(old_changed, vec!["permit", "any"]);
-        assert_eq!(new_changed, vec!["deny", "all"]);
-        assert!(old.iter().any(|s| !s.changed), "whitespace should match");
-    }
-
-    #[test]
-    fn inline_diff_empty_old() {
-        let (old, new) = inline_diff("", "set hostname");
-        assert!(old.is_empty());
-        assert!(new.iter().all(|s| s.changed));
-    }
-
-    #[test]
-    fn inline_diff_empty_new() {
-        let (old, new) = inline_diff("set hostname", "");
-        assert!(old.iter().all(|s| s.changed));
-        assert!(new.is_empty());
-    }
-
-    #[test]
-    fn inline_diff_preserves_text() {
-        let (old, new) = inline_diff("  set mtu 1500", "  set mtu 9000");
-        let old_text: String = old.iter().map(|s| s.text).collect();
-        let new_text: String = new.iter().map(|s| s.text).collect();
-        assert_eq!(old_text, "  set mtu 1500");
-        assert_eq!(new_text, "  set mtu 9000");
-    }
-
-    #[test]
-    fn inline_diff_leading_whitespace_unchanged() {
-        let (old, _new) = inline_diff("  set hostname old", "  set hostname new");
-        // leading whitespace token should be unchanged
-        assert!(!old[0].changed);
-        assert_eq!(old[0].text, "  ");
+    fn inline_diff_marks_the_tokens_only_one_line_has() {
+        let marked = |spans: Vec<TokenSpan>| -> String {
+            let mark = |span: &TokenSpan| match span.changed {
+                true => format!("<{}>", span.text),
+                false => span.text.to_string(),
+            };
+            spans.iter().map(mark).collect()
+        };
+        for (old, new, old_marked, new_marked) in [
+            (
+                "set mtu 1500",
+                "set mtu 1500",
+                "set mtu 1500",
+                "set mtu 1500",
+            ),
+            (
+                "  set mtu 1500",
+                "  set mtu 9000",
+                "  set mtu <1500>",
+                "  set mtu <9000>",
+            ),
+            ("permit any", "deny all", "<permit> <any>", "<deny> <all>"),
+            ("", "set mtu", "", "<set>< ><mtu>"),
+            ("set mtu", "", "<set>< ><mtu>", ""),
+        ] {
+            let (old_spans, new_spans) = inline_diff(old, new);
+            assert_eq!(
+                (marked(old_spans).as_str(), marked(new_spans).as_str()),
+                (old_marked, new_marked),
+                "{old:?} -> {new:?}"
+            );
+        }
     }
 }
