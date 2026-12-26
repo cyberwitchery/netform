@@ -744,11 +744,10 @@ fn diff_matched_contents(
 
 /// diffs two sets of siblings without regard to their order.
 ///
-/// blocks sharing a header identity are paired and diffed like matched
-/// segments; the chunked edits for leaves and unpaired blocks are returned.
-/// unless the policy is `Ordered`, a block also pairs with a leaf of its header
-/// identity; under `Unordered` an unpaired block is reported whole rather than
-/// line by line.
+/// blocks sharing a header identity, and a block and a leaf that do, are paired
+/// and diffed like matched segments; the chunked edits for leaves and unpaired
+/// blocks are returned. under `Unordered` an unpaired block is reported whole
+/// rather than line by line.
 fn diff_sibling_multiset(
     deleted: Vec<Segment>,
     inserted: Vec<Segment>,
@@ -761,17 +760,13 @@ fn diff_sibling_multiset(
     let unordered = policy == OrderPolicy::Unordered;
     let (mut pairs, deleted, inserted) =
         pair_blocks(deleted, inserted, policy, &mut notes.guessed_pairs);
-    let (deleted, inserted) = if policy == OrderPolicy::Ordered {
-        (deleted, inserted)
-    } else {
-        pair_blocks_with_leaves(
-            &mut pairs,
-            deleted,
-            inserted,
-            policy,
-            &mut notes.guessed_pairs,
-        )
-    };
+    let (deleted, inserted) = pair_blocks_with_leaves(
+        &mut pairs,
+        deleted,
+        inserted,
+        policy,
+        &mut notes.guessed_pairs,
+    );
     for (left, right) in &pairs {
         diff_matched_segment(left, right, options, edits, notes)?;
     }
@@ -791,7 +786,11 @@ fn diff_sibling_multiset(
         .into_iter()
         .flat_map(|segment| segment.lines)
         .collect::<Vec<_>>();
-    let mut chunked = line_diff(&deleted_lines, &inserted_lines, policy, level)?;
+    let mut chunked = if unordered {
+        line_diff_unordered(&deleted_lines, &inserted_lines, level)
+    } else {
+        line_diff_keyed_stable(&deleted_lines, &inserted_lines, level)
+    };
     for block in &deleted_blocks {
         let lines = block.lines.iter().map(to_diff_line).collect();
         chunked.extend(finalize_edit(lines, Vec::new(), level));
@@ -1150,71 +1149,6 @@ fn segment_at(lines: &[ComparisonLine], depth: usize) -> Vec<Segment> {
 fn lines_to_segment(lines: Vec<ComparisonLine>, depth: usize) -> Segment {
     let is_block = lines.iter().any(|line| line.path.0.len() > depth + 1);
     Segment { lines, is_block }
-}
-
-fn line_diff(
-    a: &[ComparisonLine],
-    b: &[ComparisonLine],
-    policy: OrderPolicy,
-    level: Level<'_>,
-) -> Result<Vec<Edit>, DiffError> {
-    match policy {
-        OrderPolicy::Ordered => line_diff_ordered(a, b, level),
-        OrderPolicy::Unordered => Ok(line_diff_unordered(a, b, level)),
-        OrderPolicy::KeyedStable => Ok(line_diff_keyed_stable(a, b, level)),
-    }
-}
-
-fn line_diff_ordered(
-    a: &[ComparisonLine],
-    b: &[ComparisonLine],
-    level: Level<'_>,
-) -> Result<Vec<Edit>, DiffError> {
-    let a_tokens = a.iter().map(|line| line.content_key).collect::<Vec<_>>();
-    let b_tokens = b.iter().map(|line| line.content_key).collect::<Vec<_>>();
-    let ops = compute_ops(&a_tokens, &b_tokens)?;
-
-    let mut edits = Vec::new();
-    let mut i = 0usize;
-    let mut j = 0usize;
-    let mut pending_deletes: Vec<DiffLine> = Vec::new();
-    let mut pending_inserts: Vec<DiffLine> = Vec::new();
-
-    // pending lines arrive in diff order and must stay that way, so this path
-    // hands them to finalize_edit unsorted.
-    let flush = |edits: &mut Vec<Edit>,
-                 deletes: &mut Vec<DiffLine>,
-                 inserts: &mut Vec<DiffLine>| {
-        if let Some(edit) = finalize_edit(std::mem::take(deletes), std::mem::take(inserts), level) {
-            edits.push(edit);
-        }
-    };
-
-    for op in ops {
-        match op {
-            Op::Equal => {
-                flush(&mut edits, &mut pending_deletes, &mut pending_inserts);
-                edits.extend(diff_matched_lines(
-                    std::slice::from_ref(&a[i]),
-                    std::slice::from_ref(&b[j]),
-                    level,
-                ));
-                i += 1;
-                j += 1;
-            }
-            Op::Delete => {
-                pending_deletes.push(to_diff_line(&a[i]));
-                i += 1;
-            }
-            Op::Insert => {
-                pending_inserts.push(to_diff_line(&b[j]));
-                j += 1;
-            }
-        }
-    }
-
-    flush(&mut edits, &mut pending_deletes, &mut pending_inserts);
-    Ok(edits)
 }
 
 fn line_diff_unordered(a: &[ComparisonLine], b: &[ComparisonLine], level: Level<'_>) -> Vec<Edit> {
@@ -1618,11 +1552,6 @@ mod tests {
 
     #[test]
     fn line_diff_cases() {
-        use OrderPolicy::{KeyedStable, Ordered, Unordered};
-        let pair = vec![
-            cline("  description uplink", 10, vec![0, 0]),
-            cline("  mtu 9000", 20, vec![0, 1]),
-        ];
         let old = vec![cline("  description old", 10, vec![0, 0])];
         let new = vec![cline("  description new", 20, vec![0, 0])];
         let mtu = vec![cline("  mtu 9000", 10, vec![0, 0])];
@@ -1638,62 +1567,36 @@ mod tests {
             cline("  set allowaccess https", 10, vec![0, 0]),
             cline("  set hostname new", 20, vec![0, 1]),
         ];
-        let replaces = vec![
+        for (edits, expected) in [
             (
-                "replace",
-                vec!["  set allowaccess ping", "  set allowaccess https"],
-            ),
-            ("replace", vec!["  set hostname old", "  set hostname new"]),
-        ];
-        let cases = vec![
-            (Ordered, &pair, &pair, vec![]),
-            (
-                Ordered,
-                &old,
-                &new,
-                vec![("replace", vec!["  description old", "  description new"])],
+                line_diff_keyed_stable(&values, &new_values, Level::top()),
+                vec![
+                    (
+                        "replace",
+                        vec!["  set allowaccess ping", "  set allowaccess https"],
+                    ),
+                    ("replace", vec!["  set hostname old", "  set hostname new"]),
+                ],
             ),
             (
-                Ordered,
-                &mtu,
-                &mtu_shut,
+                line_diff_unordered(&mtu, &mtu_shut, Level::top()),
                 vec![("insert", vec!["  no shutdown"])],
             ),
             (
-                Ordered,
-                &mtu_shut,
-                &mtu,
-                vec![("delete", vec!["  no shutdown"])],
-            ),
-            (Ordered, &values, &new_values, replaces.clone()),
-            (KeyedStable, &values, &new_values, replaces),
-            (
-                Unordered,
-                &mtu,
-                &mtu_shut,
-                vec![("insert", vec!["  no shutdown"])],
-            ),
-            (
-                Unordered,
-                &mtu_shut,
-                &mtu,
+                line_diff_unordered(&mtu_shut, &mtu, Level::top()),
                 vec![("delete", vec!["  no shutdown"])],
             ),
             // two key buckets: the old line is deleted, the new one inserted.
             (
-                KeyedStable,
-                &old,
-                &new,
+                line_diff_keyed_stable(&old, &new, Level::top()),
                 vec![
                     ("delete", vec!["  description old"]),
                     ("insert", vec!["  description new"]),
                 ],
             ),
-        ];
-        for (policy, a, b, expected) in cases {
-            let edits = line_diff(a, b, policy, Level::top()).unwrap();
+        ] {
             let shapes: Vec<_> = edits.iter().map(edit_shape).collect();
-            assert_eq!(shapes, expected, "{policy:?}: {a:?} -> {b:?}");
+            assert_eq!(shapes, expected);
         }
     }
 

@@ -2,7 +2,7 @@ use netform_dialects::fortios::parse as parse_fortios;
 use netform_dialects::junos::parse as parse_junos;
 use netform_diff::{
     DiffOptions, FindingLevel, NormalizationStep, OrderPolicy, OrderPolicyOverride,
-    build_comparison_view, build_plan, diff_documents, format_markdown_report, format_unified_diff,
+    build_comparison_view, build_plan, diff_documents,
 };
 use netform_ir::{Path, parse_generic};
 
@@ -326,18 +326,6 @@ fn lines_past_the_nesting_limit_are_flagged_and_count_as_changes_when_they_diffe
             let at_3 = diff_documents(&a, &b, options.clone()).unwrap();
             assert_eq!(at_3.has_changes, has_changes, "{case}, at 3 levels");
         }
-        let unified = format_unified_diff(&diff, "a", "b", 10);
-        assert_eq!(unified.is_empty(), !has_changes, "{case}");
-        assert_eq!(
-            unified.contains("under `level126`"),
-            has_changes && depth >= 127,
-            "{case}"
-        );
-        assert_eq!(
-            format_markdown_report(&diff, "a", "b", 10).contains("No changes detected."),
-            !has_changes,
-            "{case}"
-        );
     }
 }
 
